@@ -31,3 +31,13 @@ cargo test --workspace
 
 The suite runs against the real devnet pm-AMM and Metaplex binaries, the real Molpha Registry v5
 account and a real devnet attestation (see `fixtures/README.md`).
+
+## Keeper
+
+`keeper/` (TypeScript, pnpm) resolves live markets permissionlessly: it lists `Binding`s, waits for
+`observe_after`, reads the bound source back from the on-chain preimage, previews it for free, pays
+one x402 round, and submits `resolve` after a clean simulation. See `keeper/README.md`.
+
+```bash
+cd keeper && pnpm install && pnpm test
+```

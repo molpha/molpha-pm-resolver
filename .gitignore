@@ -5,3 +5,5 @@ test-ledger/
 *.so
 *-keypair.json
 .env*
+.keeper-state.json
+.keeper-state.json.tmp

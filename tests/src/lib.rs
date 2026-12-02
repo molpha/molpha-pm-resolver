@@ -581,3 +581,32 @@ pub fn hl_rounds() -> GatewayRounds {
             .collect(),
     }
 }
+
+pub fn unhex(s: &str) -> Vec<u8> {
+    let s = s.trim_start_matches("0x");
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+}
+
+/// `fixtures/keeper_resolve_ix.json`: the `resolve` instruction the TS keeper builds
+/// (`keeper/src/golden.ts`), with its cranker placeholder replaced by `cranker`.
+pub fn keeper_resolve_ix(cranker: &Pubkey) -> (u64, Instruction) {
+    let v: serde_json::Value = serde_json::from_slice(&read_fixture("keeper_resolve_ix.json")).unwrap();
+    let mut accounts: Vec<AccountMeta> = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| AccountMeta {
+            pubkey: Pubkey::from_str_const(k["pubkey"].as_str().unwrap()),
+            is_signer: k["isSigner"].as_bool().unwrap(),
+            is_writable: k["isWritable"].as_bool().unwrap(),
+        })
+        .collect();
+    assert!(accounts[0].is_signer, "slot 0 is the cranker");
+    accounts[0].pubkey = *cranker;
+    let ix = Instruction {
+        program_id: Pubkey::from_str_const(v["programId"].as_str().unwrap()),
+        accounts,
+        data: unhex(v["data"].as_str().unwrap()),
+    };
+    (v["marketId"].as_u64().unwrap(), ix)
+}
