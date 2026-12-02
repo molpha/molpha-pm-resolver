@@ -4,6 +4,7 @@
   "private": true,
   "description": "Permissionless keeper: finds live resolver bindings past observe_after, pays one x402 Molpha round for the bound source and submits resolve.",
   "type": "module",
+  "packageManager": "pnpm@12.8.1",
   "scripts": {
     "keeper": "tsx src/cli.ts",
     "golden": "tsx src/golden.ts",
