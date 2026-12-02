@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BN, web3 } from "@anchor-lang/core";
+import { web3 } from "@anchor-lang/core";
 import { bytesToHex, encodeInt256Decimal, hexToBytes } from "@molpha/sdk";
-import { coalitionKeyFor, evaluateRule, preflight, type GatewayAttestation } from "./attestation.js";
+import { BN, coalitionKeyFor, evaluateRule, preflight, type GatewayAttestation } from "./attestation.js";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
 import { boundSource, spendGate } from "./keeper.js";
