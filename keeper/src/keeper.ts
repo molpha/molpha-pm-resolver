@@ -16,7 +16,7 @@ import type { StateFile } from "./state.js";
 import { pay, planRound, quote, readPricing } from "./x402.js";
 
 export interface TickOptions {
-  /** Simulate `resolve` but do not send it. */
+  /** Pay nothing and send nothing: stop before the x402 payment, simulate `resolve` with a cached attestation only. */
   dryRun: boolean;
   /** Only this market (base58). */
   market?: string;
@@ -59,15 +59,30 @@ export async function previewOk(c: Client, b: BindingView, src: ParsedSource): P
   return { ok: true, display: String(v.display) };
 }
 
-async function payRound(c: Client, state: StateFile, b: BindingView, src: ParsedSource, log: TickOptions["log"]): Promise<GatewayAttestation | string> {
+/** Why a round must not be paid, or `null` to pay. A dry run never pays, whatever CONFIRM_SPEND says. */
+export function spendGate(
+  cfg: Pick<Client["cfg"], "confirmSpend" | "maxRoundUsdc" | "maxSpendUsdc">,
+  dryRun: boolean,
+  priceAtomic: bigint,
+  spentAtomic: bigint,
+  quorum: number,
+): string | null {
+  if (priceAtomic > cfg.maxRoundUsdc) return `round costs ${formatUsdc(priceAtomic)} USDC, above MAX_ROUND_USDC`;
+  if (spentAtomic + priceAtomic > cfg.maxSpendUsdc) return `MAX_SPEND_USDC reached (${formatUsdc(spentAtomic)} spent)`;
+  const would = `would pay ${formatUsdc(priceAtomic)} USDC for a T=${quorum} round`;
+  if (dryRun) return `${would} (dry run)`;
+  if (!cfg.confirmSpend) return `${would} (set CONFIRM_SPEND=1)`;
+  return null;
+}
+
+async function payRound(c: Client, state: StateFile, b: BindingView, src: ParsedSource, o: TickOptions): Promise<GatewayAttestation | string> {
   const key = b.market.toBase58();
+  const log = o.log;
   const pricing = await readPricing(c);
   const quorum = Math.max(b.minSignatures, pricing.minSigners);
   const plan = await planRound(c, src, quorum);
-  if (plan.priceAtomic > c.cfg.maxRoundUsdc) return `round costs ${formatUsdc(plan.priceAtomic)} USDC, above MAX_ROUND_USDC`;
-  const spent = state.totalSpentAtomic();
-  if (spent + plan.priceAtomic > c.cfg.maxSpendUsdc) return `MAX_SPEND_USDC reached (${formatUsdc(spent)} spent)`;
-  if (!c.cfg.confirmSpend) return `would pay ${formatUsdc(plan.priceAtomic)} USDC for a T=${quorum} round (set CONFIRM_SPEND=1)`;
+  const refused = spendGate(c.cfg, o.dryRun, plan.priceAtomic, state.totalSpentAtomic(), quorum);
+  if (refused) return refused;
 
   const q = await quote(c, plan);
   const paid = await pay(c, q, c.cfg.maxRoundUsdc);
@@ -129,7 +144,7 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
       return "preview-failed";
     }
     o.log(`${tag}: preview ${pv.display}`);
-    const got = await payRound(c, state, b, src, o.log);
+    const got = await payRound(c, state, b, src, o);
     if (typeof got === "string") {
       o.log(`${tag}: ${got}`);
       state.update(key, { lastError: got });

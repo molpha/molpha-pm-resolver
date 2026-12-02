@@ -6,7 +6,7 @@ import { bytesToHex, encodeInt256Decimal, hexToBytes } from "@molpha/sdk";
 import { coalitionKeyFor, evaluateRule, preflight, type GatewayAttestation } from "./attestation.js";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
-import { boundSource } from "./keeper.js";
+import { boundSource, spendGate } from "./keeper.js";
 import {
   BINDING_SOURCE_ID_OFFSET,
   BINDING_STATUS_LIVE,
@@ -151,4 +151,13 @@ test("state file keeps paid attestations across restarts", async () => {
   assert.deepEqual(again.get("m1").attestation, r);
   assert.equal(again.totalSpentAtomic(), 200_000n);
   assert.equal(again.get("unknown").roundsPaid, 0);
+});
+
+test("a dry run never pays, even with CONFIRM_SPEND=1", () => {
+  const cfg = { confirmSpend: true, maxRoundUsdc: 200_000n, maxSpendUsdc: 1_000_000n };
+  assert.match(spendGate(cfg, true, 100_000n, 0n, 3) ?? "", /^would pay 0\.1 USDC .*\(dry run\)$/);
+  assert.equal(spendGate(cfg, false, 100_000n, 0n, 3), null, "pays only when not a dry run and confirmed");
+  assert.match(spendGate({ ...cfg, confirmSpend: false }, false, 100_000n, 0n, 3) ?? "", /CONFIRM_SPEND=1/);
+  assert.match(spendGate(cfg, false, 300_000n, 0n, 3) ?? "", /MAX_ROUND_USDC/);
+  assert.match(spendGate(cfg, false, 100_000n, 950_000n, 3) ?? "", /MAX_SPEND_USDC/);
 });
