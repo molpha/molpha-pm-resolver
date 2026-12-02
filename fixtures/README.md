@@ -1,0 +1,24 @@
+# Test fixtures
+
+| File | What | Source |
+| --- | --- | --- |
+| `pm_amm.so`, `mpl_token_metadata.so` | Program binaries (gitignored) | `scripts/fetch-fixtures.sh` (devnet dump, sha256-pinned) |
+| `molpha_registry_v5.json` | Molpha Registry v5 account, PDA `["molpha_registry", 5u32le]` = `6GBpaDM1…QRC`, owner `MoLFzbM…` | `solana account … --output json-compact`, devnet, 2026-12-02 |
+| `ecb_eurusd_submit_ix.bin` | `submit_attestation` instruction data of devnet tx `4d367mj3…tXFR4` (2026-11-30 acceptance run): discriminator, attestation (161 B), `raw_value: None`, coalition key (64 B) | `getTransaction` |
+| `ecb_eurusd_source.json` | Canonical bytes of that round's source (`ecbRate("USD")` in molpha-scenarios); `keccak256` = `0x33730d17…6c12` | `@molpha/sdk` `defineSource(...).canonical` |
+
+The attestation: value 1.0894 (int256, 4 decimals), registry v5, 3 signers of 5, unix ms timestamp on the 100 ms grid.
+
+## `hl_sol_1m_rounds.json` (S3, 2026-12-02)
+
+Three x402 rounds on `gateway.molpha.io` (program `MoLFzbM…`, registry v5, T=3) of one closed
+Hyperliquid SOL 1m candle (start 12:06:00 UTC), source built by `scripts/hl-candle-rounds.mts`:
+`POST api.hyperliquid.xyz/info {"type":"candleSnapshot",…}`, exact mode, int256 4 decimals,
+asserts `n == 1`, coin, interval, and `$ts >= candle close` (nodes refuse to sign a still-open
+candle). Canonical source 854 B, id `0x38e50247…8f3c`.
+
+All three rounds signed 72.597 (`0x0b13d2`) with different signer sets (bitmaps `0x1c`, `0x19`,
+`0x15`). Payer `3PWMsg…`, payment txs `pDUEYY…`, `3kMrtH…`, `2D1Yqm…` (0.10 devnet USDC each).
+
+Hyperliquid keeps ~5000 candles per interval: a 1m candle stops being served after ~3.5 days
+(then the source fails closed: `index 0 out of range`); 1h candles were still served 60 days back.

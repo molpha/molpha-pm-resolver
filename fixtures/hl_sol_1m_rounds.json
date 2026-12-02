@@ -1,0 +1,66 @@
+{
+  "coin": "SOL",
+  "interval": "1m",
+  "candleStartMs": 1796213160000,
+  "sourceId": "0x38e5024704ec064a8dc28063f19d0e047c71c03cbe2e9a84d973458ddfb48f3c",
+  "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.coin\"},{\"str\":\"SOL\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.interval\"},{\"str\":\"1m\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"$ts\"},{\"const\":\"1796213220\"}],\"op\":\"gte\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"close\":{\"path\":\"$[0].c\"},\"coin\":{\"path\":\"$[0].s\"},\"interval\":{\"path\":\"$[0].i\"},\"n\":{\"path\":\"$.length()\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"candleSnapshot\\\",\\\"req\\\":{\\\"coin\\\":\\\"SOL\\\",\\\"interval\\\":\\\"1m\\\",\\\"startTime\\\":1796213160000,\\\"endTime\\\":1796213219999}}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"4\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"args\":[{\"ref\":\"r.close\"}],\"mode\":\"dec\",\"op\":\"num\"}],\"op\":\"rescale\",\"round\":\"halfEven\",\"scale\":\"4\"},\"v\":\"1\"}",
+  "rounds": [
+    {
+      "roundId": "66673193a177420016580c31fa11bc95258a8742ef50f765b3ce234e8d7b7681",
+      "attestation": {
+        "payload": {
+          "value": "00000000000000000000000000000000000000000000000000000000000b13d2",
+          "sourceId": "38e5024704ec064a8dc28063f19d0e047c71c03cbe2e9a84d973458ddfb48f3c",
+          "registryVersion": 5,
+          "signaturesRequired": 3,
+          "timestamp": 1796213425700
+        },
+        "signature": {
+          "signature": "e6168e563ff926e2bd1603bcb3bbca5ee64950fdb9886e399e01b26924295bfb",
+          "commitment": "040ccf15bcd41936ded50b5ba74585baaae910f2",
+          "signersBitmap": "000000000000000000000000000000000000000000000000000000000000001c"
+        }
+      },
+      "value": "72.597",
+      "fresh": true
+    },
+    {
+      "roundId": "9d0c29fbbb090bd90fb18094aee5075f3d3bc82ea6a5fc3c917f2a6b3b4c8c1a",
+      "attestation": {
+        "payload": {
+          "value": "00000000000000000000000000000000000000000000000000000000000b13d2",
+          "sourceId": "38e5024704ec064a8dc28063f19d0e047c71c03cbe2e9a84d973458ddfb48f3c",
+          "registryVersion": 5,
+          "signaturesRequired": 3,
+          "timestamp": 1796213430200
+        },
+        "signature": {
+          "signature": "6ef277f4b7557dc02871e34e4b23113b0e0b24b671932b9c03a6f0f7adcae561",
+          "commitment": "52e03aeafb26170b21f5d30faadd46ca622d158f",
+          "signersBitmap": "0000000000000000000000000000000000000000000000000000000000000019"
+        }
+      },
+      "value": "72.597",
+      "fresh": true
+    },
+    {
+      "roundId": "1b9f83c012a04e70ef6cb802a4c2fa79eb202a8ac7db059d38057fc52ee91b62",
+      "attestation": {
+        "payload": {
+          "value": "00000000000000000000000000000000000000000000000000000000000b13d2",
+          "sourceId": "38e5024704ec064a8dc28063f19d0e047c71c03cbe2e9a84d973458ddfb48f3c",
+          "registryVersion": 5,
+          "signaturesRequired": 3,
+          "timestamp": 1796213435000
+        },
+        "signature": {
+          "signature": "951ce3f15e350c85b63b140d4d99ff9f11aed2ae970651d6b8589ddeb99acc81",
+          "commitment": "4d8cbac20dafe39353e3dd18026893a4e36766ec",
+          "signersBitmap": "0000000000000000000000000000000000000000000000000000000000000015"
+        }
+      },
+      "value": "72.597",
+      "fresh": true
+    }
+  ]
+}
