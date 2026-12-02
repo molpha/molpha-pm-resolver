@@ -5,7 +5,7 @@
  * CONFIRM_SPEND=1. The keeper holds no privileged key: anyone may run it, and a wrong attestation
  * only fails the transaction.
  */
-import { parseCanonicalSource, bytesToHex, type ParsedSource } from "@molpha/sdk";
+import { bytesToHex, fallbackWords, parseCanonicalSource, type ParsedSource } from "@molpha/sdk";
 import { coalitionKeyFor, isGatewayAttestation, preflight, type GatewayAttestation } from "./attestation.js";
 import type { Client } from "./client.js";
 import { formatUsdc } from "./config.js";
@@ -42,6 +42,24 @@ export function boundSource(b: BindingView): ParsedSource {
   const src = parseCanonicalSource(b.preimage);
   if (bytesToHex(src.id) !== bytesToHex(b.sourceId)) throw new Error("preimage does not hash to the binding's source ID");
   return src;
+}
+
+/**
+ * Binding fields the creator typed that the program cannot check against the preimage: the value
+ * kind must match the source's output type, every fallback word must be a void value (or a
+ * fallback round resolves as if it were data), and the source should be exact mode (a tolerance
+ * median can differ from round to round, so a cranker could shop for a side).
+ */
+export function bindingWarnings(b: BindingView, src: ParsedSource): string[] {
+  const out: string[] = [];
+  const type = src.doc.output.type;
+  const kind = type === "int256" ? "int256" : type === "uint256" ? "uint256" : "word";
+  if (kind !== b.valueKind) out.push(`value_kind is ${b.valueKind}, the source outputs ${type}`);
+  const voids = new Set(b.voidValues.map((v) => bytesToHex(v)));
+  const missing = fallbackWords(src).filter((w) => !voids.has(w.replace(/^0x/, "")));
+  if (missing.length > 0) out.push(`fallback words not in void_values: ${missing.join(", ")}`);
+  if (src.doc.aggregation) out.push(`source is ${src.doc.aggregation.mode} mode, not exact`);
+  return out;
 }
 
 /** Free: runs the source once through the gateway's dry run. Refuses a source that errors or is inconclusive. */
@@ -137,6 +155,7 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
       return "skipped";
     }
     const src = boundSource(b);
+    for (const w of bindingWarnings(b, src)) o.log(`${tag}: warning: ${w}`);
     const pv = await previewOk(c, b, src);
     if (!pv.ok) {
       o.log(`${tag}: ${pv.why}`);

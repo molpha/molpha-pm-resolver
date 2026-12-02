@@ -99,13 +99,28 @@ export type Preflight =
   /** `retry`: another round may pass (a fallback word, a round too early); otherwise never. */
   | { ok: false; reason: string; retry: boolean };
 
+/** Set node bits `[0, 64)` of the big-endian signers bitmap (its last 8 bytes); provider bits excluded. */
+export function nodeSigners(bitmapHex: string): number {
+  const low = hexToBytes(bitmapHex).subarray(24);
+  return low.reduce((n, byte) => {
+    let c = 0;
+    for (let b = byte; b; b &= b - 1) c++;
+    return n + c;
+  }, 0);
+}
+
 /** The checks of `resolve` that depend on the attestation and the clock, in the program's order. */
 export function preflight(b: BindingView, a: GatewayAttestation, nowSecs: number): Preflight {
   const value = hexToBytes(a.payload.value);
   const sourceId = hexToBytes(a.payload.sourceId);
   if (cmp(sourceId, b.sourceId) !== 0) return { ok: false, reason: "WrongSource: attestation is for another source", retry: false };
-  if (a.payload.signaturesRequired < b.minSignatures) {
-    return { ok: false, reason: `BelowMinSignatures: signed at ${a.payload.signaturesRequired}, binding needs ${b.minSignatures}`, retry: false };
+  const nodes = nodeSigners(a.signature.signersBitmap);
+  if (a.payload.signaturesRequired < b.minSignatures || nodes < b.minSignatures) {
+    return {
+      ok: false,
+      reason: `BelowMinSignatures: signed at ${a.payload.signaturesRequired} by ${nodes} nodes, binding needs ${b.minSignatures}`,
+      retry: true,
+    };
   }
   const ts = Math.floor(a.payload.timestamp / 1000);
   if (ts < b.observeAfter) return { ok: false, reason: `ObservedTooEarly: round at ${ts}, observe_after ${b.observeAfter}`, retry: true };

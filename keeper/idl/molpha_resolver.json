@@ -144,6 +144,58 @@
       "args": []
     },
     {
+      "name": "close_binding",
+      "docs": [
+        "Creator: close a binding whose market was never created; its rent goes back to the creator."
+      ],
+      "discriminator": [
+        16,
+        9,
+        181,
+        78,
+        74,
+        58,
+        44,
+        68
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "binding.market",
+                "account": "Binding"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "create_market",
       "docs": [
         "Creator: create the pm-AMM market with the auth PDA as `market.authority`."
@@ -248,7 +300,10 @@
         {
           "name": "auth_fee_account",
           "docs": [
-            "The auth PDA's collateral account: pm-AMM pays the creator half of swap fees here."
+            "The auth PDA's collateral account: pm-AMM pays the creator half of swap fees here.",
+            "`init_if_needed`: anyone can create an ATA for any owner, so a plain `init` would let a",
+            "third party block market creation by creating this account first. Anchor still checks an",
+            "existing account is this ATA (mint, authority, token program)."
           ],
           "writable": true,
           "pda": {
@@ -613,6 +668,9 @@
         },
         {
           "name": "market",
+          "docs": [
+            "Owned by pm-AMM (`Account` checks it), ours, and still open."
+          ],
           "writable": true,
           "relations": [
             "binding"
@@ -718,8 +776,8 @@
     },
     {
       "code": 6002,
-      "name": "ZeroMinSignatures",
-      "msg": "min_signatures must be at least 1"
+      "name": "MinSignaturesTooLow",
+      "msg": "min_signatures must be at least 2"
     },
     {
       "code": 6003,
@@ -774,7 +832,7 @@
     {
       "code": 6013,
       "name": "BelowMinSignatures",
-      "msg": "attestation signed at a lower threshold than the binding requires"
+      "msg": "attestation signed at a lower threshold, or by fewer nodes, than the binding requires"
     },
     {
       "code": 6014,
@@ -887,8 +945,8 @@
     {
       "name": "Binding",
       "docs": [
-        "PDA `[\"binding\", market]`. Fixed-size fields first so `source_id` sits at a fixed offset",
-        "(8 + 32 + 32 = 72) for `getProgramAccounts` memcmp filters."
+        "PDA `[\"binding\", market]`. Fixed-size fields first, so `source_id` and `status` sit at fixed",
+        "offsets for `getProgramAccounts` memcmp filters (the keeper filters on `status`)."
       ],
       "type": {
         "kind": "struct",

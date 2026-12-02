@@ -35,6 +35,7 @@ pub struct CreateMarket<'info> {
         has_one = market,
         seeds = [BINDING_SEED, market.key().as_ref()],
         bump = binding.bump,
+        constraint = binding.status == BindingStatus::Ready @ ResolverError::BadBindingStatus,
     )]
     pub binding: Box<Account<'info, Binding>>,
 
@@ -65,8 +66,11 @@ pub struct CreateMarket<'info> {
     pub no_metadata: UncheckedAccount<'info>,
 
     /// The auth PDA's collateral account: pm-AMM pays the creator half of swap fees here.
+    /// `init_if_needed`: anyone can create an ATA for any owner, so a plain `init` would let a
+    /// third party block market creation by creating this account first. Anchor still checks an
+    /// existing account is this ATA (mint, authority, token program).
     #[account(
-        init,
+        init_if_needed,
         payer = creator,
         associated_token::mint = collateral_mint,
         associated_token::authority = auth,
@@ -86,11 +90,6 @@ pub struct CreateMarket<'info> {
 
 pub fn create_market(ctx: Context<CreateMarket>, args: CreateMarketArgs) -> Result<()> {
     let accs = &ctx.accounts;
-    require!(
-        accs.binding.status == BindingStatus::Ready,
-        ResolverError::BadBindingStatus
-    );
-
     let market_key = accs.market.key();
     let auth_seeds: &[&[u8]] = &[AUTH_SEED, market_key.as_ref(), &[accs.binding.auth_bump]];
     let signer = &[auth_seeds];

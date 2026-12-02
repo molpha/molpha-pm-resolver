@@ -36,9 +36,20 @@ mod tests {
 
     #[test]
     fn signed_order() {
-        for (a, b) in [(-5i128, 3i128), (-1, 0), (i128::MIN, -1), (0, 1), (7, 7), (10, -10)] {
+        for (a, b) in [
+            (-5i128, 3i128),
+            (-1, 0),
+            (i128::MIN, -1),
+            (0, 1),
+            (7, 7),
+            (10, -10),
+        ] {
             let (wa, wb) = (int(a), int(b));
-            assert_eq!(evaluate(ValueKind::Int256, RuleOp::Gt, &wa, &wb), a > b, "{a} > {b}");
+            assert_eq!(
+                evaluate(ValueKind::Int256, RuleOp::Gt, &wa, &wb),
+                a > b,
+                "{a} > {b}"
+            );
             assert_eq!(evaluate(ValueKind::Int256, RuleOp::Gte, &wa, &wb), a >= b);
             assert_eq!(evaluate(ValueKind::Int256, RuleOp::Lt, &wa, &wb), a < b);
             assert_eq!(evaluate(ValueKind::Int256, RuleOp::Lte, &wa, &wb), a <= b);

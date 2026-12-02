@@ -14,14 +14,16 @@ status byte at offset 203):
 2. Reuse the cached paid attestation if it still passes the checks; an attestation stays valid, so a
    failed send never costs a second round.
 3. Otherwise read the source back from the on-chain preimage (the keeper cannot request a round by
-   source ID alone), check its keccak equals `source_id`, and preview it on
+   source ID alone) and check its keccak equals `source_id`. Log a warning when the binding does not
+   match it (the program cannot check these): `value_kind` against `output.type`, fallback words
+   missing from `void_values`, a tolerance-mode source. Then preview it on
    `POST /v1/source/preview` (free). A preview that errors, is inconclusive or returns a fallback
    word stops here without paying.
 4. Pay one x402 round at `T = max(min_signatures, protocol min_signers)`. The 402 quote is checked
    against the program's ProtocolConfig (price, treasury, USDC mint, request memo) before signing.
    The attestation is written to the state file before anything else happens.
-5. Run the `resolve` checks locally in the program's order (source, quorum floor, `observe_after`,
-   future drift, void values) and predict the side.
+5. Run the `resolve` checks locally in the program's order (source, quorum floor counted over node
+   signers only, `observe_after`, future drift, void values) and predict the side.
 6. Compute the coalition key from the Registry snapshot the round names, simulate
    `resolve` with a compute limit (250k by default; measured ~73k), and send only if the simulation
    is clean.

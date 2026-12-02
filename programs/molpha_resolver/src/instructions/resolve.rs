@@ -1,6 +1,8 @@
 use anchor_lang::prelude::*;
 use molpha_verifier::{
-    solana::{verify_attestation, RegistryAccount, PROGRAM_ID as MOLPHA_PROGRAM_ID, REGISTRY_SEED_PREFIX},
+    solana::{
+        verify_attestation, RegistryAccount, PROGRAM_ID as MOLPHA_PROGRAM_ID, REGISTRY_SEED_PREFIX,
+    },
     Attestation, CoalitionKey,
 };
 
@@ -21,6 +23,7 @@ pub struct Resolve<'info> {
         has_one = market,
         seeds = [BINDING_SEED, market.key().as_ref()],
         bump = binding.bump,
+        constraint = binding.status == BindingStatus::Live @ ResolverError::BadBindingStatus,
     )]
     pub binding: Box<Account<'info, Binding>>,
 
@@ -28,7 +31,12 @@ pub struct Resolve<'info> {
     #[account(seeds = [AUTH_SEED, market.key().as_ref()], bump = binding.auth_bump)]
     pub auth: UncheckedAccount<'info>,
 
-    #[account(mut)]
+    /// Owned by pm-AMM (`Account` checks it), ours, and still open.
+    #[account(
+        mut,
+        constraint = market.authority == auth.key() @ ResolverError::MarketMismatch,
+        constraint = !market.resolved @ ResolverError::AlreadyResolved,
+    )]
     pub market: Box<Account<'info, Market>>,
 
     /// CHECK: owner, discriminator and version checked by `molpha_verifier`; canonical PDA and
@@ -48,13 +56,7 @@ pub fn resolve(
     let now = Clock::get()?.unix_timestamp;
     let payload = &attestation.payload;
 
-    // 1. The market is ours and still open.
-    require!(
-        binding.status == BindingStatus::Live && accs.market.authority == accs.auth.key(),
-        ResolverError::MarketMismatch
-    );
-    require!(!accs.market.resolved, ResolverError::AlreadyResolved);
-
+    // 1. Live binding, our market, still open: account constraints.
     // 2. A canonical Molpha registry that is live now (a retired key set could backdate rounds).
     {
         let registry = RegistryAccount::load(&accs.registry).map_err(|e| {
@@ -77,9 +79,16 @@ pub fn resolve(
     }
 
     // 3-5. Source, threshold and time policy.
-    require!(payload.source_id == binding.source_id, ResolverError::WrongSource);
     require!(
-        payload.signatures_required >= binding.min_signatures,
+        payload.source_id == binding.source_id,
+        ResolverError::WrongSource
+    );
+    // The floor counts node signers only: the verifier lets one data-provider bit count toward
+    // the quorum, and a provider is not pinned to this binding's source.
+    require!(
+        payload.signatures_required >= binding.min_signatures
+            && node_signers(&attestation.signature.signers_bitmap)
+                >= u32::from(binding.min_signatures),
         ResolverError::BelowMinSignatures
     );
     let round_secs = i64::try_from(payload.timestamp_secs()).unwrap_or(i64::MAX);
@@ -92,17 +101,17 @@ pub fn resolve(
         ResolverError::TimestampInFuture
     );
 
-    // 6. The threshold signature.
-    verify_attestation(&attestation, &accs.registry, Some(&coalition_key)).map_err(|e| {
-        msg!("molpha verifier: {}", e.code());
-        error!(ResolverError::InvalidAttestation)
-    })?;
-
-    // 7. A policy fallback is "no result", never a side.
+    // 6. A policy fallback is "no result", never a side (cheap, so before the signature).
     require!(
         !binding.void_values.contains(&payload.value),
         ResolverError::FallbackValue
     );
+
+    // 7. The threshold signature over every field read above.
+    verify_attestation(&attestation, &accs.registry, Some(&coalition_key)).map_err(|e| {
+        msg!("molpha verifier: {}", e.code());
+        error!(ResolverError::InvalidAttestation)
+    })?;
 
     // 8. The rule decides the side.
     let side = if rule::evaluate(
@@ -138,6 +147,14 @@ pub fn resolve(
     Ok(())
 }
 
+/// Set node bits (`[0, NODE_SLOTS)`) of a 256-bit big-endian signers bitmap: its last 8 bytes.
+pub(crate) fn node_signers(bitmap: &[u8; 32]) -> u32 {
+    const _: () = assert!(NODE_SLOTS == 64);
+    let mut low = [0u8; 8];
+    low.copy_from_slice(&bitmap[32 - NODE_SLOTS / 8..]);
+    u64::from_be_bytes(low).count_ones()
+}
+
 pub(crate) fn cpi_resolve_market<'info>(
     pm_amm_program: &Program<'info, PmAmm>,
     auth: &AccountInfo<'info>,
@@ -161,4 +178,21 @@ pub(crate) fn cpi_resolve_market<'info>(
             OutcomeSide::No => pm_amm::types::Side::No,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::node_signers;
+
+    #[test]
+    fn node_signers_ignores_provider_bits() {
+        let mut bm = [0u8; 32];
+        bm[31] = 0b1_0110; // nodes 1, 2, 4
+        assert_eq!(node_signers(&bm), 3);
+        bm[23] = 0b1; // provider slot 0 = bit 64
+        bm[0] = 0x80; // bit 255
+        assert_eq!(node_signers(&bm), 3);
+        bm[24] = 0x80; // node 63
+        assert_eq!(node_signers(&bm), 4);
+    }
 }

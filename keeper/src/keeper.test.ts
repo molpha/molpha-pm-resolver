@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { web3 } from "@anchor-lang/core";
-import { bytesToHex, encodeInt256Decimal, hexToBytes } from "@molpha/sdk";
-import { BN, coalitionKeyFor, evaluateRule, preflight, type GatewayAttestation } from "./attestation.js";
+import { bytesToHex, defineSource, encodeInt256Decimal, hexToBytes, jsonPriceSource, sx } from "@molpha/sdk";
+import { BN, coalitionKeyFor, evaluateRule, nodeSigners, preflight, type GatewayAttestation } from "./attestation.js";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
-import { boundSource, spendGate } from "./keeper.js";
+import { bindingWarnings, boundSource, spendGate } from "./keeper.js";
 import {
   BINDING_SOURCE_ID_OFFSET,
   BINDING_STATUS_LIVE,
@@ -123,6 +123,11 @@ test("preflight mirrors the resolve rejections", () => {
   const reason = (p: ReturnType<typeof preflight>) => (p.ok ? "ok" : p.reason.split(":")[0]);
   assert.equal(reason(preflight({ ...b, sourceId: new Uint8Array(32) }, r, tsSecs)), "WrongSource");
   assert.equal(reason(preflight({ ...b, minSignatures: 4 }, r, tsSecs)), "BelowMinSignatures");
+  // Swap one of the 3 node bits for provider bit 64: the program counts nodes only.
+  const low = Number.parseInt(r.signature.signersBitmap.slice(62), 16);
+  const swapped = `${"0".repeat(46)}01${"0".repeat(14)}${(low & (low - 1)).toString(16).padStart(2, "0")}`;
+  assert.equal(nodeSigners(swapped), 2);
+  assert.equal(reason(preflight(b, { ...r, signature: { ...r.signature, signersBitmap: swapped } }, tsSecs)), "BelowMinSignatures");
   assert.equal(reason(preflight({ ...b, observeAfter: tsSecs + 1 }, r, tsSecs + 5)), "ObservedTooEarly");
   assert.equal(reason(preflight(b, r, tsSecs - 61)), "TimestampInFuture");
   assert.equal(reason(preflight({ ...b, voidValues: [hexToBytes(r.payload.value)] }, r, tsSecs)), "FallbackValue");
@@ -160,4 +165,34 @@ test("a dry run never pays, even with CONFIRM_SPEND=1", () => {
   assert.match(spendGate({ ...cfg, confirmSpend: false }, false, 100_000n, 0n, 3) ?? "", /CONFIRM_SPEND=1/);
   assert.match(spendGate(cfg, false, 300_000n, 0n, 3) ?? "", /MAX_ROUND_USDC/);
   assert.match(spendGate(cfg, false, 100_000n, 950_000n, 3) ?? "", /MAX_SPEND_USDC/);
+});
+
+test("binding warnings: value kind, missing fallback words, tolerance mode", () => {
+  const { b } = hlBinding("72.5");
+  const src = boundSource(b);
+  assert.deepEqual(bindingWarnings(b, src), [], "the HL binding matches its source");
+  assert.match(bindingWarnings({ ...b, valueKind: "uint256" }, src)[0] ?? "", /value_kind is uint256, the source outputs int256/);
+
+  // Policy source with a fallback of -1 (shape from molpha-scenarios `ecbPolicy("fallback")`).
+  const http = (url: string) => sx.httpInput({ url, decode: sx.jsonDecode({ p: "$.p" }) });
+  const candidate = (ref: string) => ({ value: sx.rescale(sx.num(sx.ref(ref)), { scale: 4 }), rules: [] });
+  const policy = defineSource({
+    inputs: { a: http("https://a.example/x"), b: http("https://b.example/x") },
+    policy: {
+      candidates: { a: candidate("a.p"), b: candidate("b.p") },
+      combine: { op: "median", minQualifying: 2, maxSpreadBps: 10 },
+      independence: "distinctHosts",
+      fallback: sx.cst("-1"),
+    },
+    transform: sx.ref("$agg"),
+    assert: [],
+    output: { type: "int256", decimals: 4 },
+  });
+  const pb = { ...b, sourceId: policy.id, preimage: policy.bytes };
+  assert.match(bindingWarnings(pb, policy).join("; "), /fallback words not in void_values/);
+  assert.deepEqual(bindingWarnings({ ...pb, voidValues: [int256("-1")] }, policy), [], "-1 at 4 decimals is the one fallback word");
+
+  const tolerance = jsonPriceSource({ url: "https://p.example/x", path: "$.price", valueIs: "string", decimals: 8, tolerance: { maxDeviationBps: 50, maxAgeMs: 3000 } });
+  const tb = { ...b, sourceId: tolerance.id, preimage: tolerance.bytes };
+  assert.match(bindingWarnings(tb, tolerance).join("; "), /tolerance mode, not exact/);
 });

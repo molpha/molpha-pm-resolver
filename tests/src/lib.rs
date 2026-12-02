@@ -1,11 +1,16 @@
 //! LiteSVM harness: the resolver, the pm-AMM and Metaplex programs dumped from devnet, and the
 //! Molpha Registry v5 account dumped from devnet (program MoLFzbM…).
 
+// Test harness: LiteSVM returns its own large `TransactionResult`, and pm-AMM swap needs 9 accounts.
+#![allow(clippy::result_large_err, clippy::too_many_arguments)]
+
 use std::path::PathBuf;
 
 use anchor_lang::prelude::{Clock, Pubkey};
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::{system_program, AccountDeserialize, AnchorDeserialize, InstructionData, ToAccountMetas};
+use anchor_lang::{
+    system_program, AccountDeserialize, AnchorDeserialize, InstructionData, ToAccountMetas,
+};
 use base64::Engine;
 use litesvm::types::{FailedTransactionMetadata, TransactionMetadata, TransactionResult};
 use litesvm::LiteSVM;
@@ -26,14 +31,19 @@ use molpha_resolver::{
 use molpha_verifier::{Attestation, CoalitionKey};
 
 pub const SOL: u64 = 1_000_000_000;
-pub const TOKEN_PROGRAM_ID: Pubkey = Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-pub const ATA_PROGRAM_ID: Pubkey = Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+pub const TOKEN_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+pub const ATA_PROGRAM_ID: Pubkey =
+    Pubkey::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 pub const MOLPHA_PROGRAM_ID: Pubkey = molpha_verifier::solana::PROGRAM_ID;
 /// pm-AMM's fee recipient for the protocol half of swap fees.
-pub const PROTOCOL_DAO: Pubkey = Pubkey::from_str_const("4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph");
+pub const PROTOCOL_DAO: Pubkey =
+    Pubkey::from_str_const("4qXyczAr5DuBVaHUwmZT5Xt6hgQ6RwqBYcFGtrv8QEph");
 
 pub fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures")
+        .join(name)
 }
 
 pub fn read_fixture(name: &str) -> Vec<u8> {
@@ -96,7 +106,8 @@ pub fn pdas(market_id: u64) -> Pdas {
     };
     Pdas {
         market,
-        binding: Pubkey::find_program_address(&[b"binding", market.as_ref()], &molpha_resolver::ID).0,
+        binding: Pubkey::find_program_address(&[b"binding", market.as_ref()], &molpha_resolver::ID)
+            .0,
         auth: Pubkey::find_program_address(&[b"auth", market.as_ref()], &molpha_resolver::ID).0,
         yes_metadata: metadata(&yes_mint),
         no_metadata: metadata(&no_mint),
@@ -125,10 +136,15 @@ pub struct Env {
 impl Env {
     pub fn new() -> Self {
         let mut svm = LiteSVM::new();
-        svm.add_program_from_file(molpha_resolver::ID, fixture("../target/deploy/molpha_resolver.so"))
-            .expect("build the program first: `anchor build`");
-        svm.add_program_from_file(pm_amm::ID, fixture("pm_amm.so")).unwrap();
-        svm.add_program_from_file(MPL_TOKEN_METADATA_ID, fixture("mpl_token_metadata.so")).unwrap();
+        svm.add_program_from_file(
+            molpha_resolver::ID,
+            fixture("../target/deploy/molpha_resolver.so"),
+        )
+        .expect("build the program first: `anchor build`");
+        svm.add_program_from_file(pm_amm::ID, fixture("pm_amm.so"))
+            .unwrap();
+        svm.add_program_from_file(MPL_TOKEN_METADATA_ID, fixture("mpl_token_metadata.so"))
+            .unwrap();
 
         let registry = load_account_fixture(&mut svm, "molpha_registry_v5.json");
 
@@ -136,9 +152,16 @@ impl Env {
         svm.airdrop(&payer.pubkey(), 100 * SOL).unwrap();
         let mint_authority = Keypair::new();
         let collateral_mint = Pubkey::new_unique();
-        svm.set_account(collateral_mint, mint_account(&mint_authority.pubkey(), 6)).unwrap();
+        svm.set_account(collateral_mint, mint_account(&mint_authority.pubkey(), 6))
+            .unwrap();
 
-        let mut env = Self { svm, payer, registry, collateral_mint, mint_authority };
+        let mut env = Self {
+            svm,
+            payer,
+            registry,
+            collateral_mint,
+            mint_authority,
+        };
         env.set_time(1_700_000_000);
         env
     }
@@ -179,7 +202,11 @@ impl Env {
     pub fn ok(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TransactionMetadata {
         match self.send(ixs, signers) {
             Ok(m) => m,
-            Err(f) => panic!("transaction failed: {:?}\n{}", f.err, f.meta.logs.join("\n")),
+            Err(f) => panic!(
+                "transaction failed: {:?}\n{}",
+                f.err,
+                f.meta.logs.join("\n")
+            ),
         }
     }
 
@@ -196,7 +223,8 @@ impl Env {
     }
 
     pub fn market(&self, key: &Pubkey) -> pm_amm::accounts::Market {
-        pm_amm::accounts::Market::try_deserialize(&mut &self.account(key).unwrap().data[..]).unwrap()
+        pm_amm::accounts::Market::try_deserialize(&mut &self.account(key).unwrap().data[..])
+            .unwrap()
     }
 
     pub fn token_amount(&self, key: &Pubkey) -> u64 {
@@ -206,7 +234,9 @@ impl Env {
 
     /// Token account at `key` (any address), already initialized with `amount`.
     pub fn put_token_account(&mut self, key: Pubkey, owner: &Pubkey, mint: &Pubkey, amount: u64) {
-        self.svm.set_account(key, token_account(owner, mint, amount)).unwrap();
+        self.svm
+            .set_account(key, token_account(owner, mint, amount))
+            .unwrap();
     }
 }
 
@@ -244,7 +274,13 @@ pub fn mint_account(authority: &Pubkey, decimals: u8) -> Account {
     d[4..36].copy_from_slice(authority.as_ref());
     d[44] = decimals;
     d[45] = 1;
-    Account { lamports: SOL, data: d, owner: TOKEN_PROGRAM_ID, executable: false, rent_epoch: 0 }
+    Account {
+        lamports: SOL,
+        data: d,
+        owner: TOKEN_PROGRAM_ID,
+        executable: false,
+        rent_epoch: 0,
+    }
 }
 
 pub fn token_account(owner: &Pubkey, mint: &Pubkey, amount: u64) -> Account {
@@ -253,7 +289,13 @@ pub fn token_account(owner: &Pubkey, mint: &Pubkey, amount: u64) -> Account {
     d[32..64].copy_from_slice(owner.as_ref());
     d[64..72].copy_from_slice(&amount.to_le_bytes());
     d[108] = 1; // AccountState::Initialized
-    Account { lamports: SOL / 100, data: d, owner: TOKEN_PROGRAM_ID, executable: false, rent_epoch: 0 }
+    Account {
+        lamports: SOL / 100,
+        data: d,
+        owner: TOKEN_PROGRAM_ID,
+        executable: false,
+        rent_epoch: 0,
+    }
 }
 
 pub fn set_cu_limit(units: u32) -> Instruction {
@@ -279,6 +321,22 @@ pub fn expect_resolver_err(r: TransactionResult, err: molpha_resolver::errors::R
     let want = anchor_lang::error::ERROR_CODE_OFFSET + err as u32;
     match r {
         Ok(_) => panic!("expected error {want}, transaction succeeded"),
+        Err(f) => assert_eq!(
+            custom_code(&f),
+            Some(want),
+            "wrong error: {:?}\n{}",
+            f.err,
+            f.meta.logs.join("\n")
+        ),
+    }
+}
+
+/// Anchor framework error (`anchor_lang::error::ErrorCode`), e.g. a failed `has_one`.
+#[track_caller]
+pub fn expect_anchor_err(r: TransactionResult, err: anchor_lang::error::ErrorCode) {
+    let want = err as u32;
+    match r {
+        Ok(_) => panic!("expected anchor error {want}, transaction succeeded"),
         Err(f) => assert_eq!(
             custom_code(&f),
             Some(want),
@@ -370,7 +428,11 @@ pub fn ix_resolve(
             pm_amm_program: pm_amm::ID,
         }
         .to_account_metas(None),
-        data: molpha_resolver::instruction::Resolve { attestation, coalition_key }.data(),
+        data: molpha_resolver::instruction::Resolve {
+            attestation,
+            coalition_key,
+        }
+        .data(),
     }
 }
 
@@ -390,7 +452,12 @@ pub fn ix_fallback_resolve(resolver: &Pubkey, market_id: u64, side: OutcomeSide)
     }
 }
 
-pub fn ix_claim_creator_fees(caller: &Pubkey, market_id: u64, mint: &Pubkey, creator_token: &Pubkey) -> Instruction {
+pub fn ix_claim_creator_fees(
+    caller: &Pubkey,
+    market_id: u64,
+    mint: &Pubkey,
+    creator_token: &Pubkey,
+) -> Instruction {
     let p = pdas(market_id);
     Instruction {
         program_id: molpha_resolver::ID,
@@ -407,10 +474,109 @@ pub fn ix_claim_creator_fees(caller: &Pubkey, market_id: u64, mint: &Pubkey, cre
     }
 }
 
-/// pm-AMM `deposit_liquidity`, built from the pm-AMM IDL.
-pub fn ix_pm_deposit(signer: &Pubkey, market_id: u64, mint: &Pubkey, user_collateral: &Pubkey, amount: u64) -> Instruction {
+pub fn ix_close_binding(creator: &Pubkey, market_id: u64) -> Instruction {
     let p = pdas(market_id);
-    let lp = Pubkey::find_program_address(&[b"lp", p.market.as_ref(), signer.as_ref()], &pm_amm::ID).0;
+    Instruction {
+        program_id: molpha_resolver::ID,
+        accounts: molpha_resolver::accounts::CloseBinding {
+            creator: *creator,
+            binding: p.binding,
+        }
+        .to_account_metas(None),
+        data: molpha_resolver::instruction::CloseBinding {}.data(),
+    }
+}
+
+/// pm-AMM `initialize_market` called directly, with `authority` as the market authority: what a
+/// third party can do with any market id it learns.
+pub fn ix_pm_initialize_market(
+    authority: &Pubkey,
+    market_id: u64,
+    mint: &Pubkey,
+    end_ts: i64,
+) -> Instruction {
+    let p = pdas(market_id);
+    Instruction {
+        program_id: pm_amm::ID,
+        accounts: pm_amm::client::accounts::InitializeMarket {
+            authority: *authority,
+            market: p.market,
+            collateral_mint: *mint,
+            yes_mint: p.yes_mint,
+            no_mint: p.no_mint,
+            vault: p.vault,
+            yes_metadata: p.yes_metadata,
+            no_metadata: p.no_metadata,
+            token_metadata_program: MPL_TOKEN_METADATA_ID,
+            system_program: system_program::ID,
+            token_program: TOKEN_PROGRAM_ID,
+            rent: Pubkey::from_str_const("SysvarRent111111111111111111111111111111111"),
+        }
+        .to_account_metas(None),
+        data: pm_amm::client::args::InitializeMarket {
+            market_id,
+            end_ts,
+            name: "squatted".to_string(),
+            initial_price_bps: 5000,
+        }
+        .data(),
+    }
+}
+
+pub fn ix_pm_initialize_group(
+    authority: &Pubkey,
+    group_id: u64,
+    end_ts: i64,
+    leg_count: u8,
+) -> Instruction {
+    let group = Pubkey::find_program_address(&[b"group", &group_id.to_le_bytes()], &pm_amm::ID).0;
+    Instruction {
+        program_id: pm_amm::ID,
+        accounts: pm_amm::client::accounts::InitializeGroupMarket {
+            authority: *authority,
+            group_market: group,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: pm_amm::client::args::InitializeGroupMarket {
+            group_id,
+            end_ts,
+            name: "group".into(),
+            leg_count,
+        }
+        .data(),
+    }
+}
+
+pub fn ix_pm_attach_leg(
+    authority: &Pubkey,
+    group: &Pubkey,
+    market: &Pubkey,
+    leg_index: u8,
+) -> Instruction {
+    Instruction {
+        program_id: pm_amm::ID,
+        accounts: pm_amm::client::accounts::AttachLegToGroup {
+            authority: *authority,
+            group_market: *group,
+            market: *market,
+        }
+        .to_account_metas(None),
+        data: pm_amm::client::args::AttachLegToGroup { leg_index }.data(),
+    }
+}
+
+/// pm-AMM `deposit_liquidity`, built from the pm-AMM IDL.
+pub fn ix_pm_deposit(
+    signer: &Pubkey,
+    market_id: u64,
+    mint: &Pubkey,
+    user_collateral: &Pubkey,
+    amount: u64,
+) -> Instruction {
+    let p = pdas(market_id);
+    let lp =
+        Pubkey::find_program_address(&[b"lp", p.market.as_ref(), signer.as_ref()], &pm_amm::ID).0;
     Instruction {
         program_id: pm_amm::ID,
         accounts: pm_amm::client::accounts::DepositLiquidity {
@@ -569,7 +735,8 @@ pub struct GatewayRounds {
 
 /// Three x402 rounds of one closed Hyperliquid SOL 1m candle on gateway.molpha.io (2026-12-02).
 pub fn hl_rounds() -> GatewayRounds {
-    let v: serde_json::Value = serde_json::from_slice(&read_fixture("hl_sol_1m_rounds.json")).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&read_fixture("hl_sol_1m_rounds.json")).unwrap();
     GatewayRounds {
         candle_start_secs: (v["candleStartMs"].as_i64().unwrap()) / 1000,
         canonical: v["canonical"].as_str().unwrap().as_bytes().to_vec(),
@@ -584,13 +751,16 @@ pub fn hl_rounds() -> GatewayRounds {
 
 pub fn unhex(s: &str) -> Vec<u8> {
     let s = s.trim_start_matches("0x");
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
 }
 
 /// `fixtures/keeper_resolve_ix.json`: the `resolve` instruction the TS keeper builds
 /// (`keeper/src/golden.ts`), with its cranker placeholder replaced by `cranker`.
 pub fn keeper_resolve_ix(cranker: &Pubkey) -> (u64, Instruction) {
-    let v: serde_json::Value = serde_json::from_slice(&read_fixture("keeper_resolve_ix.json")).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&read_fixture("keeper_resolve_ix.json")).unwrap();
     let mut accounts: Vec<AccountMeta> = v["keys"]
         .as_array()
         .unwrap()
