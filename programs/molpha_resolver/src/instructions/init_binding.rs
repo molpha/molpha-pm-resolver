@@ -64,7 +64,10 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
         args.observe_after >= args.end_ts.saturating_add(MIN_SETTLE_SECS),
         ResolverError::ObserveTooEarly
     );
-    require!(args.min_signatures >= 1, ResolverError::ZeroMinSignatures);
+    require!(
+        args.min_signatures >= MIN_SIGNATURES_FLOOR,
+        ResolverError::MinSignaturesTooLow
+    );
     require!(
         args.preimage_len >= 1
             && args.preimage_len <= MAX_PREIMAGE_LEN
@@ -98,7 +101,8 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
     );
 
     let market_key = market.key();
-    let (_, auth_bump) = Pubkey::find_program_address(&[AUTH_SEED, market_key.as_ref()], &crate::ID);
+    let (_, auth_bump) =
+        Pubkey::find_program_address(&[AUTH_SEED, market_key.as_ref()], &crate::ID);
 
     let binding = &mut ctx.accounts.binding;
     binding.market = market_key;

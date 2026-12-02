@@ -6,8 +6,8 @@ pub enum ResolverError {
     EndTooSoon,
     #[msg("observe_after must be at least end_ts + 60 s")]
     ObserveTooEarly,
-    #[msg("min_signatures must be at least 1")]
-    ZeroMinSignatures,
+    #[msg("min_signatures must be at least 2")]
+    MinSignaturesTooLow,
     #[msg("preimage length out of range")]
     BadPreimageLength,
     #[msg("too many void values")]
@@ -28,7 +28,7 @@ pub enum ResolverError {
     InvalidRegistry,
     #[msg("attestation is for another source")]
     WrongSource,
-    #[msg("attestation signed at a lower threshold than the binding requires")]
+    #[msg("attestation signed at a lower threshold, or by fewer nodes, than the binding requires")]
     BelowMinSignatures,
     #[msg("round observed before observe_after")]
     ObservedTooEarly,

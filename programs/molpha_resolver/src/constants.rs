@@ -18,5 +18,9 @@ pub const MIN_MARKET_SECS: i64 = 300;
 pub const MIN_SETTLE_SECS: i64 = 60;
 /// A fallback key may act only this long after `observe_after`.
 pub const MIN_FALLBACK_DELAY_SECS: i64 = 86_400;
+/// Smallest `min_signatures` a binding accepts: one signer alone would decide the market.
+pub const MIN_SIGNATURES_FLOOR: u8 = 2;
+/// Node bits are `[0, 64)` of the signers bitmap; `[64, 256)` are data-provider bits.
+pub const NODE_SLOTS: usize = 64;
 /// Largest amount a round's stamp may run ahead of the chain clock.
 pub const MAX_FUTURE_DRIFT_SECS: i64 = 60;

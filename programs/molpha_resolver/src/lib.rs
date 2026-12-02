@@ -5,7 +5,13 @@ use anchor_lang::prelude::*;
 
 declare_id!("A18xXEJtBoXnDHVRksVZajBo4YFLyxUqPMExntGwUsj4");
 
-declare_program!(pm_amm);
+// The generated pm-AMM client has instructions with more than 7 arguments.
+#[allow(clippy::too_many_arguments)]
+mod pm_amm_client {
+    use anchor_lang::prelude::*;
+    declare_program!(pm_amm);
+}
+pub use pm_amm_client::pm_amm;
 
 pub mod constants;
 pub mod errors;
@@ -31,6 +37,11 @@ pub mod molpha_resolver {
     /// Creator: append the next chunk of the source preimage.
     pub fn append_preimage(ctx: Context<AppendPreimage>, chunk: Vec<u8>) -> Result<()> {
         instructions::append_preimage(ctx, chunk)
+    }
+
+    /// Creator: close a binding whose market was never created; its rent goes back to the creator.
+    pub fn close_binding(ctx: Context<CloseBinding>) -> Result<()> {
+        instructions::close_binding(ctx)
     }
 
     /// Creator: create the pm-AMM market with the auth PDA as `market.authority`.

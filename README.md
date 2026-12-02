@@ -16,10 +16,26 @@ corrections in the implementation plan).
 | --- | --- | --- |
 | `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, preimage (≤ 2 KiB, chunked), rule, `min_signatures`, `observe_after`, optional fallback, `void_values` |
 | `append_preimage` | creator | Next preimage chunk; the last one checks `keccak256(preimage) == source_id` |
+| `close_binding` | creator | Returns the rent of a binding whose market was never created (status `Writing` or `Ready`) |
 | `create_market` | creator | Funds the auth PDA, CPIs `initialize_market` with it signing, sweeps it to 0, creates its fee ATA |
-| `resolve` | anyone | Registry canonical + live at the clock, source, quorum floor, `observe_after ≤ ts ≤ now+60s`, signature, not a void value, rule → CPI `resolve_market` |
+| `resolve` | anyone | Registry canonical + live at the clock, source, quorum floor (node signers only), `observe_after ≤ ts ≤ now+60s`, not a void value, signature, rule → CPI `resolve_market` |
 | `fallback_resolve` | fallback key | Only after `fallback_after`, only while unresolved |
 | `claim_creator_fees` | anyone | Auth PDA's fee balance → creator's token account |
+
+## Trust assumptions the program cannot check
+
+- **Pin the source to a time.** `resolve` accepts any valid round from `observe_after` until the
+  market is resolved. A source that reads a moving value (a current price) lets a cranker request
+  rounds until one lands on the side it wants. Bind sources that read a fixed, closed data point
+  (the Hyperliquid candle source) in exact mode.
+- **`void_values` and `value_kind` are the creator's.** The program cannot parse the preimage, so
+  it trusts that every fallback word is listed and that the kind matches `output.type`. The keeper
+  warns when they do not (`bindingWarnings`); the app should derive both from the source.
+- **No fallback resolver means no way out.** pm-AMM standalone markets have no void: if the source
+  stops answering and there is no fallback key, only `redeem_pair` holders get out.
+- **Squatting.** The market id is public after `init_binding`; anyone can create that pm-AMM market
+  first. `create_market` then fails and `close_binding` returns the rent. Send `init_binding` and
+  `create_market` in one transaction when the preimage fits, and use random ids.
 
 ## Build and test
 
@@ -27,6 +43,7 @@ corrections in the implementation plan).
 scripts/fetch-fixtures.sh   # devnet pm-AMM + Metaplex binaries (sha256-pinned)
 anchor build                # rebuild before tests: LiteSVM loads target/deploy/molpha_resolver.so
 cargo test --workspace
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 The suite runs against the real devnet pm-AMM and Metaplex binaries, the real Molpha Registry v5

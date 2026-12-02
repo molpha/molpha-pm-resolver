@@ -1,6 +1,8 @@
 //! Resolver scenarios on LiteSVM against the devnet pm-AMM + Metaplex binaries and the real
 //! Molpha Registry v5 with a real ECB EUR/USD attestation (value 1.0894, 3 of 5 signers).
 
+use anchor_lang::error::ErrorCode as AnchorError;
+use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
 use molpha_resolver::{
     errors::ResolverError as E,
@@ -38,11 +40,28 @@ fn live_market(edit: impl FnOnce(&mut InitBindingArgs)) -> Live {
     let market_id = 42;
     let mut args = ecb_binding_args(market_id, t0, int256(10_000));
     edit(&mut args);
-    env.ok(&[ix_init_binding(&creator.pubkey(), market_id, args)], &[&creator]);
+    env.ok(
+        &[ix_init_binding(&creator.pubkey(), market_id, args)],
+        &[&creator],
+    );
     let mint = env.collateral_mint;
-    env.ok(&[ix_create_market(&creator.pubkey(), market_id, &mint, create_args())], &[&creator]);
+    env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            market_id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
     env.set_time(round_secs(&att) + 5);
-    Live { env, creator, market_id, att, ck }
+    Live {
+        env,
+        creator,
+        market_id,
+        att,
+        ck,
+    }
 }
 
 fn resolve_ix(l: &Live, cranker: &Keypair, att: molpha_verifier::Attestation) -> Instruction {
@@ -58,12 +77,27 @@ fn create_market_makes_the_pda_authority_and_sweeps_it_to_zero() {
     let now = env.now();
     let id = 7;
     let p = pdas(id);
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, ecb_binding_args(id, now, int256(10_000)))], &[&creator]);
+    env.ok(
+        &[ix_init_binding(
+            &creator.pubkey(),
+            id,
+            ecb_binding_args(id, now, int256(10_000)),
+        )],
+        &[&creator],
+    );
     assert_eq!(env.binding(&p.binding).status, BindingStatus::Ready);
 
     let before = env.lamports(&creator.pubkey());
     let mint = env.collateral_mint;
-    let meta = env.ok(&[ix_create_market(&creator.pubkey(), id, &mint, create_args())], &[&creator]);
+    let meta = env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
     println!("create_market CU: {}", meta.compute_units_consumed);
 
     let market = env.market(&p.market);
@@ -73,7 +107,10 @@ fn create_market_makes_the_pda_authority_and_sweeps_it_to_zero() {
     assert_eq!(env.lamports(&p.auth), 0, "auth PDA must end empty");
     assert_eq!(env.binding(&p.binding).status, BindingStatus::Live);
     assert_eq!(env.token_amount(&ata(&p.auth, &mint)), 0);
-    println!("creator paid {} lamports", before - env.lamports(&creator.pubkey()));
+    println!(
+        "creator paid {} lamports",
+        before - env.lamports(&creator.pubkey())
+    );
 }
 
 #[test]
@@ -81,8 +118,16 @@ fn create_market_twice_fails() {
     let mut l = live_market(|_| {});
     let mint = l.env.collateral_mint;
     let creator = l.creator.insecure_clone();
-    let r = l.env.send(&[ix_create_market(&creator.pubkey(), l.market_id, &mint, create_args())], &[&creator]);
-    assert!(r.is_err());
+    let r = l.env.send(
+        &[ix_create_market(
+            &creator.pubkey(),
+            l.market_id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
+    expect_resolver_err(r, E::BadBindingStatus);
 }
 
 // ---------- S2: resolve with the real attestation ----------
@@ -105,7 +150,11 @@ fn real_attestation_resolves_no_above_threshold() {
     let cranker = l.env.funded(1);
     let ix = resolve_ix(&l, &cranker, l.att.clone());
     l.env.ok(&[ix], &[&cranker]);
-    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_NO, "No");
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_NO,
+        "No"
+    );
 }
 
 #[test]
@@ -115,7 +164,10 @@ fn negative_threshold_compares_signed() {
     let cranker = l.env.funded(1);
     let ix = resolve_ix(&l, &cranker, l.att.clone());
     l.env.ok(&[ix], &[&cranker]);
-    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_YES
+    );
 }
 
 #[test]
@@ -123,7 +175,7 @@ fn second_resolve_fails() {
     let mut l = live_market(|_| {});
     let cranker = l.env.funded(1);
     let ix = resolve_ix(&l, &cranker, l.att.clone());
-    l.env.ok(&[ix.clone()], &[&cranker]);
+    l.env.ok(std::slice::from_ref(&ix), &[&cranker]);
     expect_resolver_err(l.env.send(&[ix], &[&cranker]), E::AlreadyResolved);
 }
 
@@ -261,7 +313,10 @@ fn fallback_only_after_its_window_and_only_by_its_key() {
     let fallback_after = l.env.binding(&pdas(l.market_id).binding).fallback_after;
 
     let ix = ix_fallback_resolve(&fb_key, l.market_id, OutcomeSide::No);
-    expect_resolver_err(l.env.send(&[ix.clone()], &[&fb]), E::FallbackNotOpen);
+    expect_resolver_err(
+        l.env.send(std::slice::from_ref(&ix), &[&fb]),
+        E::FallbackNotOpen,
+    );
 
     l.env.set_time(fallback_after);
     let stranger = l.env.funded(1);
@@ -296,17 +351,40 @@ fn init_err(edit: impl FnOnce(&mut InitBindingArgs), err: E) {
     let now = env.now();
     let mut args = ecb_binding_args(9, now, int256(10_000));
     edit(&mut args);
-    expect_resolver_err(env.send(&[ix_init_binding(&creator.pubkey(), 9, args)], &[&creator]), err);
+    expect_resolver_err(
+        env.send(&[ix_init_binding(&creator.pubkey(), 9, args)], &[&creator]),
+        err,
+    );
 }
 
 #[test]
 fn init_rejects_bad_rules() {
-    init_err(|a| a.end_ts = a.end_ts - 200, E::EndTooSoon);
+    init_err(|a| a.end_ts -= 200, E::EndTooSoon);
     init_err(|a| a.observe_after = a.end_ts + 59, E::ObserveTooEarly);
-    init_err(|a| a.min_signatures = 0, E::ZeroMinSignatures);
+    init_err(|a| a.min_signatures = 0, E::MinSignaturesTooLow);
+    init_err(|a| a.min_signatures = 1, E::MinSignaturesTooLow);
+    init_err(
+        |a| {
+            a.fallback_resolver = Some(Pubkey::default());
+            a.fallback_after = a.observe_after + 86_400;
+        },
+        E::BadFallback,
+    );
     init_err(|a| a.void_values = vec![[0; 32]; 5], E::TooManyVoidValues);
-    init_err(|a| { a.value_kind = ValueKind::Word; a.rule_op = RuleOp::Gte; }, E::RuleNotAllowedForKind);
-    init_err(|a| { a.fallback_resolver = Some(Keypair::new().pubkey()); a.fallback_after = a.observe_after + 10; }, E::BadFallback);
+    init_err(
+        |a| {
+            a.value_kind = ValueKind::Word;
+            a.rule_op = RuleOp::Gte;
+        },
+        E::RuleNotAllowedForKind,
+    );
+    init_err(
+        |a| {
+            a.fallback_resolver = Some(Keypair::new().pubkey());
+            a.fallback_after = a.observe_after + 10;
+        },
+        E::BadFallback,
+    );
     init_err(|a| a.source_id[0] ^= 1, E::SourceIdMismatch);
 }
 
@@ -326,12 +404,34 @@ fn preimage_in_chunks() {
     // Creating the market before the preimage is complete fails.
     let mint = env.collateral_mint;
     expect_resolver_err(
-        env.send(&[ix_create_market(&creator.pubkey(), id, &mint, create_args())], &[&creator]),
+        env.send(
+            &[ix_create_market(
+                &creator.pubkey(),
+                id,
+                &mint,
+                create_args(),
+            )],
+            &[&creator],
+        ),
         E::BadBindingStatus,
     );
 
-    env.ok(&[ix_append_preimage(&creator.pubkey(), id, full[200..400].to_vec())], &[&creator]);
-    env.ok(&[ix_append_preimage(&creator.pubkey(), id, full[400..].to_vec())], &[&creator]);
+    env.ok(
+        &[ix_append_preimage(
+            &creator.pubkey(),
+            id,
+            full[200..400].to_vec(),
+        )],
+        &[&creator],
+    );
+    env.ok(
+        &[ix_append_preimage(
+            &creator.pubkey(),
+            id,
+            full[400..].to_vec(),
+        )],
+        &[&creator],
+    );
     let b = env.binding(&p.binding);
     assert_eq!(b.status, BindingStatus::Ready);
     assert_eq!(b.source_preimage, full);
@@ -347,14 +447,38 @@ fn swap_fees_reach_the_pda_and_the_creator_can_claim_them() {
     let id = 77;
     let p = pdas(id);
     let mint = env.collateral_mint;
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, ecb_binding_args(id, now, int256(10_000)))], &[&creator]);
-    env.ok(&[ix_create_market(&creator.pubkey(), id, &mint, create_args())], &[&creator]);
+    env.ok(
+        &[ix_init_binding(
+            &creator.pubkey(),
+            id,
+            ecb_binding_args(id, now, int256(10_000)),
+        )],
+        &[&creator],
+    );
+    env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
 
     // LP and trader balances.
     let lp = env.funded(5);
     let lp_usdc = anchor_lang::prelude::Pubkey::new_unique();
     env.put_token_account(lp_usdc, &lp.pubkey(), &mint, 1_000_000_000);
-    env.ok(&[ix_pm_deposit(&lp.pubkey(), id, &mint, &lp_usdc, 500_000_000)], &[&lp]);
+    env.ok(
+        &[ix_pm_deposit(
+            &lp.pubkey(),
+            id,
+            &mint,
+            &lp_usdc,
+            500_000_000,
+        )],
+        &[&lp],
+    );
 
     let trader = env.funded(5);
     let t_usdc = anchor_lang::prelude::Pubkey::new_unique();
@@ -367,17 +491,38 @@ fn swap_fees_reach_the_pda_and_the_creator_can_claim_them() {
     env.put_token_account(dao, &PROTOCOL_DAO, &mint, 0);
     let auth_fee = ata(&p.auth, &mint);
     env.ok(
-        &[ix_pm_buy_yes(&trader.pubkey(), id, &mint, &t_usdc, &t_yes, &t_no, &dao, &auth_fee, 10_000_000)],
+        &[ix_pm_buy_yes(
+            &trader.pubkey(),
+            id,
+            &mint,
+            &t_usdc,
+            &t_yes,
+            &t_no,
+            &dao,
+            &auth_fee,
+            10_000_000,
+        )],
         &[&trader],
     );
     let fees = env.token_amount(&auth_fee);
-    assert!(fees > 0, "creator half of the 2% fee lands in the PDA's account");
+    assert!(
+        fees > 0,
+        "creator half of the 2% fee lands in the PDA's account"
+    );
     println!("creator fee from a 10 USDC buy: {fees}");
 
     let creator_usdc = anchor_lang::prelude::Pubkey::new_unique();
     env.put_token_account(creator_usdc, &creator.pubkey(), &mint, 0);
     let anyone = env.funded(1);
-    env.ok(&[ix_claim_creator_fees(&anyone.pubkey(), id, &mint, &creator_usdc)], &[&anyone]);
+    env.ok(
+        &[ix_claim_creator_fees(
+            &anyone.pubkey(),
+            id,
+            &mint,
+            &creator_usdc,
+        )],
+        &[&anyone],
+    );
     assert_eq!(env.token_amount(&creator_usdc), fees);
     assert_eq!(env.token_amount(&auth_fee), 0);
 
@@ -385,7 +530,17 @@ fn swap_fees_reach_the_pda_and_the_creator_can_claim_them() {
     let thief = env.funded(1);
     let thief_usdc = anchor_lang::prelude::Pubkey::new_unique();
     env.put_token_account(thief_usdc, &thief.pubkey(), &mint, 0);
-    assert!(env.send(&[ix_claim_creator_fees(&thief.pubkey(), id, &mint, &thief_usdc)], &[&thief]).is_err());
+    assert!(env
+        .send(
+            &[ix_claim_creator_fees(
+                &thief.pubkey(),
+                id,
+                &mint,
+                &thief_usdc
+            )],
+            &[&thief]
+        )
+        .is_err());
 }
 
 // ---------- wire sizes ----------
@@ -410,10 +565,25 @@ fn every_transaction_fits_the_legacy_limit() {
     let now = env.now();
     let (att, ck) = ecb_attestation();
     let mint = env.collateral_mint;
-    let init = legacy_size(&[ix_init_binding(&creator.pubkey(), 1, ecb_binding_args(1, now, int256(1)))], &creator);
-    let create = legacy_size(&[ix_create_market(&creator.pubkey(), 1, &mint, create_args())], &creator);
-    let resolve = legacy_size(&[ix_resolve(&creator.pubkey(), 1, &env.registry, att, ck)], &creator);
-    println!("tx bytes: init_binding(613 B preimage)={init} create_market={create} resolve={resolve}");
+    let init = legacy_size(
+        &[ix_init_binding(
+            &creator.pubkey(),
+            1,
+            ecb_binding_args(1, now, int256(1)),
+        )],
+        &creator,
+    );
+    let create = legacy_size(
+        &[ix_create_market(&creator.pubkey(), 1, &mint, create_args())],
+        &creator,
+    );
+    let resolve = legacy_size(
+        &[ix_resolve(&creator.pubkey(), 1, &env.registry, att, ck)],
+        &creator,
+    );
+    println!(
+        "tx bytes: init_binding(613 B preimage)={init} create_market={create} resolve={resolve}"
+    );
     assert!(init <= 1232 && create <= 1232 && resolve <= 1232);
 }
 
@@ -454,9 +624,24 @@ fn hl_market(env: &mut Env, id: u64, threshold: i128) -> Keypair {
         void_values: vec![],
     };
     env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
-    env.ok(&[ix_append_preimage(&creator.pubkey(), id, pre[500..].to_vec())], &[&creator]);
+    env.ok(
+        &[ix_append_preimage(
+            &creator.pubkey(),
+            id,
+            pre[500..].to_vec(),
+        )],
+        &[&creator],
+    );
     let mint = env.collateral_mint;
-    env.ok(&[ix_create_market(&creator.pubkey(), id, &mint, create_args())], &[&creator]);
+    env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
     creator
 }
 
@@ -466,7 +651,10 @@ fn every_live_round_of_the_pinned_candle_resolves_the_same_side() {
     assert_eq!(hl.rounds.len(), 3);
     assert_eq!(keccak(&hl.canonical), hl.rounds[0].payload.source_id);
     for (i, att) in hl.rounds.iter().enumerate() {
-        assert_eq!(att.payload.value, hl.rounds[0].payload.value, "same value in every round");
+        assert_eq!(
+            att.payload.value, hl.rounds[0].payload.value,
+            "same value in every round"
+        );
         for (threshold, want) in [(725_000i128, WIN_YES), (726_000, WIN_NO)] {
             let mut env = Env::new();
             let id = 1000 + i as u64;
@@ -476,8 +664,15 @@ fn every_live_round_of_the_pinned_candle_resolves_the_same_side() {
             let ck = coalition_key_from_registry(&reg.data, att);
             let c = env.funded(1);
             let registry = env.registry;
-            env.ok(&[ix_resolve(&c.pubkey(), id, &registry, att.clone(), ck)], &[&c]);
-            assert_eq!(env.market(&pdas(id).market).winning_side, want, "round {i}, threshold {threshold}");
+            env.ok(
+                &[ix_resolve(&c.pubkey(), id, &registry, att.clone(), ck)],
+                &[&c],
+            );
+            assert_eq!(
+                env.market(&pdas(id).market).winning_side,
+                want,
+                "round {i}, threshold {threshold}"
+            );
         }
     }
 }
@@ -495,10 +690,503 @@ fn keeper_built_resolve_instruction_resolves() {
     env.set_time((att.payload.timestamp / 1000) as i64 + 2);
     let reg = env.account(&env.registry).unwrap();
     let registry = env.registry;
-    let rust = ix_resolve(&c.pubkey(), id, &registry, att.clone(), coalition_key_from_registry(&reg.data, att));
+    let rust = ix_resolve(
+        &c.pubkey(),
+        id,
+        &registry,
+        att.clone(),
+        coalition_key_from_registry(&reg.data, att),
+    );
     assert_eq!(ix.program_id, rust.program_id);
     assert_eq!(ix.accounts, rust.accounts, "keeper account metas");
-    assert_eq!(ix.data, rust.data, "keeper instruction data (attestation + coalition key)");
+    assert_eq!(
+        ix.data, rust.data,
+        "keeper instruction data (attestation + coalition key)"
+    );
     env.ok(&[ix], &[&c]);
     assert_eq!(env.market(&pdas(id).market).winning_side, WIN_YES);
+}
+
+// ---------- review hardening (2026-12-02) ----------
+
+fn ready_binding(env: &mut Env, id: u64) -> (Keypair, i64) {
+    let creator = env.funded(10);
+    let now = env.now();
+    let args = ecb_binding_args(id, now, int256(10_000));
+    let end_ts = args.end_ts;
+    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
+    (creator, end_ts)
+}
+
+#[test]
+fn precreated_fee_account_does_not_block_create_market() {
+    // Anyone can create the auth PDA's ATA once the binding is public; `init` would then fail.
+    let mut env = Env::new();
+    let id = 21;
+    let (creator, _) = ready_binding(&mut env, id);
+    let mint = env.collateral_mint;
+    let p = pdas(id);
+    env.put_token_account(ata(&p.auth, &mint), &p.auth, &mint, 0);
+    env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
+    assert_eq!(env.binding(&p.binding).status, BindingStatus::Live);
+    assert_eq!(env.market(&p.market).authority, p.auth);
+}
+
+#[test]
+fn fee_account_with_another_owner_is_refused() {
+    let mut env = Env::new();
+    let id = 22;
+    let (creator, _) = ready_binding(&mut env, id);
+    let mint = env.collateral_mint;
+    let p = pdas(id);
+    env.put_token_account(ata(&p.auth, &mint), &Pubkey::new_unique(), &mint, 0);
+    let r = env.send(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
+    assert!(
+        r.is_err(),
+        "an existing fee account must be the auth PDA's ATA"
+    );
+    assert_eq!(env.binding(&p.binding).status, BindingStatus::Ready);
+}
+
+#[test]
+fn squatted_market_id_strands_the_binding_until_the_creator_closes_it() {
+    let mut env = Env::new();
+    let id = 23;
+    let (creator, end_ts) = ready_binding(&mut env, id);
+    let p = pdas(id);
+    let mint = env.collateral_mint;
+    let squatter = env.funded(10);
+    env.ok(
+        &[ix_pm_initialize_market(
+            &squatter.pubkey(),
+            id,
+            &mint,
+            end_ts,
+        )],
+        &[&squatter],
+    );
+
+    // Our market now belongs to someone else: create and resolve both refuse.
+    assert!(env
+        .send(
+            &[ix_create_market(
+                &creator.pubkey(),
+                id,
+                &mint,
+                create_args()
+            )],
+            &[&creator]
+        )
+        .is_err());
+    let (att, ck) = ecb_attestation();
+    env.set_time(round_secs(&att) + 5);
+    let c = env.funded(1);
+    let registry = env.registry;
+    expect_resolver_err(
+        env.send(&[ix_resolve(&c.pubkey(), id, &registry, att, ck)], &[&c]),
+        E::BadBindingStatus,
+    );
+
+    // A stranger cannot close it; the creator can and gets the rent back.
+    let stranger = env.funded(1);
+    expect_anchor_err(
+        env.send(&[ix_close_binding(&stranger.pubkey(), id)], &[&stranger]),
+        AnchorError::ConstraintHasOne,
+    );
+    let rent = env.lamports(&p.binding);
+    let before = env.lamports(&creator.pubkey());
+    env.ok(&[ix_close_binding(&creator.pubkey(), id)], &[&creator]);
+    assert!(env.account(&p.binding).is_none());
+    assert!(
+        env.lamports(&creator.pubkey()) + 10_000 >= before + rent,
+        "rent returned (minus the fee)"
+    );
+
+    // The id stays taken: a new binding for it is refused.
+    let now = env.now();
+    let args = ecb_binding_args(id, now, int256(10_000));
+    expect_resolver_err(
+        env.send(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]),
+        E::MarketExists,
+    );
+}
+
+#[test]
+fn a_live_binding_cannot_be_closed() {
+    let mut l = live_market(|_| {});
+    let creator = l.creator.insecure_clone();
+    expect_resolver_err(
+        l.env.send(
+            &[ix_close_binding(&creator.pubkey(), l.market_id)],
+            &[&creator],
+        ),
+        E::BadBindingStatus,
+    );
+}
+
+#[test]
+fn init_rejects_bad_preimage_lengths() {
+    init_err(
+        |a| {
+            a.preimage_len = 0;
+            a.preimage_chunk = vec![];
+        },
+        E::BadPreimageLength,
+    );
+    init_err(|a| a.preimage_len = 2049, E::BadPreimageLength);
+    init_err(
+        |a| a.preimage_len = a.preimage_chunk.len() as u16 - 1,
+        E::BadPreimageLength,
+    );
+}
+
+#[test]
+fn append_preimage_rules() {
+    let mut env = Env::new();
+    let creator = env.funded(10);
+    let now = env.now();
+    let id = 24;
+    let pre = ecb_preimage();
+    let mut args = ecb_binding_args(id, now, int256(10_000));
+    args.preimage_chunk = pre[..100].to_vec();
+    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
+
+    let stranger = env.funded(1);
+    expect_anchor_err(
+        env.send(
+            &[ix_append_preimage(
+                &stranger.pubkey(),
+                id,
+                pre[100..200].to_vec(),
+            )],
+            &[&stranger],
+        ),
+        AnchorError::ConstraintHasOne,
+    );
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, vec![])],
+            &[&creator],
+        ),
+        E::BadPreimageLength,
+    );
+    let mut too_long = pre[100..].to_vec();
+    too_long.push(b' ');
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, too_long)],
+            &[&creator],
+        ),
+        E::BadPreimageLength,
+    );
+
+    // A wrong byte only shows on the last chunk; the binding stays Writing and can be closed.
+    let mut wrong = pre[100..].to_vec();
+    wrong[0] ^= 1;
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, wrong)],
+            &[&creator],
+        ),
+        E::SourceIdMismatch,
+    );
+    env.ok(
+        &[ix_append_preimage(
+            &creator.pubkey(),
+            id,
+            pre[100..].to_vec(),
+        )],
+        &[&creator],
+    );
+    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Ready);
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, vec![b' '])],
+            &[&creator],
+        ),
+        E::BadBindingStatus,
+    );
+}
+
+#[test]
+fn a_writing_binding_can_be_closed() {
+    let mut env = Env::new();
+    let creator = env.funded(10);
+    let now = env.now();
+    let id = 25;
+    let mut args = ecb_binding_args(id, now, int256(10_000));
+    args.preimage_chunk.truncate(50);
+    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
+    assert_eq!(
+        env.binding(&pdas(id).binding).status,
+        BindingStatus::Writing
+    );
+    env.ok(&[ix_close_binding(&creator.pubkey(), id)], &[&creator]);
+    assert!(env.account(&pdas(id).binding).is_none());
+}
+
+#[test]
+fn resolve_refuses_a_market_whose_authority_changed() {
+    let mut l = live_market(|_| {});
+    let m = pdas(l.market_id).market;
+    let mut acct = l.env.account(&m).unwrap();
+    acct.data[8..40].copy_from_slice(Pubkey::new_unique().as_ref()); // Market.authority
+    l.env.svm.set_account(m, acct).unwrap();
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    expect_resolver_err(l.env.send(&[ix], &[&c]), E::MarketMismatch);
+}
+
+#[test]
+fn provider_bits_do_not_count_toward_min_signatures() {
+    // 3 node bits signed. Swap one for a provider bit (64): the quorum floor counts nodes only,
+    // and the check runs before the signature, so it is this error and not InvalidAttestation.
+    let mut l = live_market(|_| {});
+    let mut att = l.att.clone();
+    let bm = &mut att.signature.signers_bitmap;
+    let low = bm[31];
+    assert_eq!(low.count_ones(), 3);
+    bm[31] = low & (low - 1); // clear the lowest set node bit
+    bm[23] |= 1; // provider slot 0
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, att);
+    expect_resolver_err(l.env.send(&[ix], &[&c]), E::BelowMinSignatures);
+}
+
+#[test]
+fn uint256_and_word_rules_end_to_end() {
+    for (edit, want) in [
+        (
+            Box::new(|a: &mut InitBindingArgs| {
+                a.value_kind = ValueKind::Uint256;
+                a.rule_op = RuleOp::Gte;
+                a.rule_threshold = int256(ECB_VALUE);
+            }) as Box<dyn FnOnce(&mut InitBindingArgs)>,
+            WIN_YES,
+        ),
+        (
+            Box::new(|a: &mut InitBindingArgs| {
+                a.value_kind = ValueKind::Uint256;
+                a.rule_op = RuleOp::Lt;
+                a.rule_threshold = int256(-1);
+            }),
+            WIN_YES,
+        ),
+        (
+            Box::new(|a: &mut InitBindingArgs| {
+                a.value_kind = ValueKind::Word;
+                a.rule_op = RuleOp::Eq;
+                a.rule_threshold = int256(ECB_VALUE);
+            }),
+            WIN_YES,
+        ),
+        (
+            Box::new(|a: &mut InitBindingArgs| {
+                a.value_kind = ValueKind::Word;
+                a.rule_op = RuleOp::Eq;
+                a.rule_threshold = int256(ECB_VALUE + 1);
+            }),
+            WIN_NO,
+        ),
+    ] {
+        let mut l = live_market(edit);
+        let c = l.env.funded(1);
+        let ix = resolve_ix(&l, &c, l.att.clone());
+        l.env.ok(&[ix], &[&c]);
+        assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, want);
+    }
+}
+
+#[test]
+fn fallback_cannot_overturn_an_oracle_resolution() {
+    let fb = Keypair::new();
+    let fb_key = fb.pubkey();
+    let mut l = live_market(|a| {
+        a.fallback_resolver = Some(fb_key);
+        a.fallback_after = a.observe_after + 86_400;
+    });
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    l.env.ok(&[ix], &[&c]);
+    l.env.svm.airdrop(&fb_key, SOL).unwrap();
+    let after = l.env.binding(&pdas(l.market_id).binding).fallback_after;
+    l.env.set_time(after);
+    let fx = ix_fallback_resolve(&fb_key, l.market_id, OutcomeSide::No);
+    expect_resolver_err(l.env.send(&[fx], &[&fb]), E::AlreadyResolved);
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_YES
+    );
+}
+
+#[test]
+fn claim_pays_only_the_creator_in_the_fee_mint() {
+    let mut l = live_market(|_| {});
+    let mint = l.env.collateral_mint;
+    let p = pdas(l.market_id);
+    let fee = ata(&p.auth, &mint);
+    let c = l.env.funded(1);
+
+    // Nothing to claim: a no-op, not an error.
+    let mine = Pubkey::new_unique();
+    l.env.put_token_account(mine, &l.creator.pubkey(), &mint, 0);
+    l.env.ok(
+        &[ix_claim_creator_fees(
+            &c.pubkey(),
+            l.market_id,
+            &mint,
+            &mine,
+        )],
+        &[&c],
+    );
+
+    l.env.put_token_account(fee, &p.auth, &mint, 1_000);
+    let thief = Pubkey::new_unique();
+    l.env.put_token_account(thief, &c.pubkey(), &mint, 0);
+    expect_anchor_err(
+        l.env.send(
+            &[ix_claim_creator_fees(
+                &c.pubkey(),
+                l.market_id,
+                &mint,
+                &thief,
+            )],
+            &[&c],
+        ),
+        AnchorError::ConstraintTokenOwner,
+    );
+    let other_mint = Pubkey::new_unique();
+    let wrong_mint = Pubkey::new_unique();
+    l.env
+        .put_token_account(wrong_mint, &l.creator.pubkey(), &other_mint, 0);
+    expect_anchor_err(
+        l.env.send(
+            &[ix_claim_creator_fees(
+                &c.pubkey(),
+                l.market_id,
+                &mint,
+                &wrong_mint,
+            )],
+            &[&c],
+        ),
+        AnchorError::ConstraintTokenMint,
+    );
+    l.env.ok(
+        &[ix_claim_creator_fees(
+            &c.pubkey(),
+            l.market_id,
+            &mint,
+            &mine,
+        )],
+        &[&c],
+    );
+    assert_eq!(l.env.token_amount(&mine), 1_000);
+    assert_eq!(l.env.token_amount(&fee), 0);
+}
+
+#[test]
+fn a_foreign_group_cannot_adopt_our_market() {
+    // pm-AMM `resolve_group_leg` is permissionless once a group resolves. If a stranger could attach
+    // our market to their group, they could resolve it without the oracle. Every attach condition
+    // but the authority holds here (same end_ts, 2 legs, seeded at 5000 bps).
+    let mut env = Env::new();
+    let id = 27;
+    let (creator, end_ts) = ready_binding(&mut env, id);
+    let mint = env.collateral_mint;
+    env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
+    let p = pdas(id);
+    let attacker = env.funded(10);
+    let group_id = 77u64;
+    let group = Pubkey::find_program_address(
+        &[b"group", &group_id.to_le_bytes()],
+        &molpha_resolver::pm_amm::ID,
+    )
+    .0;
+    env.ok(
+        &[ix_pm_initialize_group(
+            &attacker.pubkey(),
+            group_id,
+            end_ts,
+            2,
+        )],
+        &[&attacker],
+    );
+    let r = env.send(
+        &[ix_pm_attach_leg(&attacker.pubkey(), &group, &p.market, 0)],
+        &[&attacker],
+    );
+    let f = r.expect_err("pm-AMM must refuse to attach a market the group authority does not own");
+    println!(
+        "attach refused: {:?}\n{}",
+        f.err,
+        f.meta
+            .logs
+            .iter()
+            .filter(|l| l.contains("Error"))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert_eq!(
+        custom_code(&f),
+        Some(6008),
+        "pm-AMM Unauthorized on `market`"
+    );
+    assert_eq!(env.market(&p.market).group, Pubkey::default());
+}
+
+#[test]
+fn compute_budgets() {
+    let mut l = live_market(|_| {});
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    let meta = l.env.ok(&[ix], &[&c]);
+    assert!(
+        meta.compute_units_consumed < 100_000,
+        "resolve used {} CU",
+        meta.compute_units_consumed
+    );
+
+    let mut env = Env::new();
+    let id = 26;
+    let (creator, _) = ready_binding(&mut env, id);
+    let mint = env.collateral_mint;
+    let meta = env.ok(
+        &[ix_create_market(
+            &creator.pubkey(),
+            id,
+            &mint,
+            create_args(),
+        )],
+        &[&creator],
+    );
+    assert!(
+        meta.compute_units_consumed < 200_000,
+        "create_market used {} CU",
+        meta.compute_units_consumed
+    );
 }

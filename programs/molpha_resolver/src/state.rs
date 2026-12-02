@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 /// How the 32-byte signed value is read. Set by the source's `output.type`.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueKind {
     /// `int256`: two's complement, big-endian, scaled by the source's `decimals`.
     Int256,
@@ -11,7 +11,7 @@ pub enum ValueKind {
     Word,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleOp {
     Gt,
     Gte,
@@ -26,7 +26,7 @@ pub enum OutcomeSide {
     No,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingStatus {
     /// Preimage still arriving.
     Writing,
@@ -36,9 +36,10 @@ pub enum BindingStatus {
     Live,
 }
 
-/// PDA `["binding", market]`. Fixed-size fields first so `source_id` sits at a fixed offset
-/// (8 + 32 + 32 = 72) for `getProgramAccounts` memcmp filters.
+/// PDA `["binding", market]`. Fixed-size fields first, so `source_id` and `status` sit at fixed
+/// offsets for `getProgramAccounts` memcmp filters (the keeper filters on `status`).
 #[account]
+#[derive(InitSpace)]
 pub struct Binding {
     pub market: Pubkey,
     pub creator: Pubkey,
@@ -60,21 +61,80 @@ pub struct Binding {
     pub auth_bump: u8,
     pub preimage_len: u16,
     /// Signed values that are policy fallbacks, never results.
+    #[max_len(0)]
     pub void_values: Vec<[u8; 32]>,
     /// Canonical Molpha source bytes; `keccak256(source_preimage) == source_id`.
+    #[max_len(0)]
     pub source_preimage: Vec<u8>,
 }
 
 impl Binding {
+    /// Byte offset of `source_id` (discriminator, market, creator).
     pub const SOURCE_ID_OFFSET: usize = 8 + 32 + 32;
+    /// Byte offset of `status`: every field before it is fixed-size.
+    pub const STATUS_OFFSET: usize = 8 + 32 + 32 + 32 + 8 + 8 + 1 + 1 + 32 + 1 + 8 + 32 + 8;
 
+    /// Exact account size: `INIT_SPACE` counts both vectors empty (`max_len(0)`, length prefixes
+    /// only), so only their contents are added. Accounts are never resized.
     pub fn space(preimage_len: u16, void_values: usize) -> usize {
-        8 + 32 + 32 + 32 + 8 + 8 + 1 + 1 + 32 + 1 + 8 + 32 + 8 + 1 + 1 + 1 + 2
-            + (4 + 32 * void_values)
-            + (4 + preimage_len as usize)
+        8 + Self::INIT_SPACE + 32 * void_values + preimage_len as usize
     }
 
     pub fn has_fallback(&self) -> bool {
         self.fallback_resolver != Pubkey::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(preimage: Vec<u8>, voids: usize) -> Binding {
+        Binding {
+            market: Pubkey::new_unique(),
+            creator: Pubkey::new_unique(),
+            source_id: [7; 32],
+            market_id: 1,
+            end_ts: 2,
+            value_kind: ValueKind::Int256,
+            rule_op: RuleOp::Gt,
+            rule_threshold: [0; 32],
+            min_signatures: 3,
+            observe_after: 4,
+            fallback_resolver: Pubkey::default(),
+            fallback_after: 0,
+            status: BindingStatus::Live,
+            bump: 255,
+            auth_bump: 254,
+            preimage_len: preimage.len() as u16,
+            void_values: vec![[9; 32]; voids],
+            source_preimage: preimage,
+        }
+    }
+
+    #[test]
+    fn space_is_the_exact_serialized_size() {
+        for (len, voids) in [(1usize, 0usize), (613, 1), (2048, 4)] {
+            let mut data = Vec::new();
+            sample(vec![1; len], voids)
+                .try_serialize(&mut data)
+                .unwrap();
+            assert_eq!(
+                data.len(),
+                Binding::space(len as u16, voids),
+                "len {len}, voids {voids}"
+            );
+        }
+    }
+
+    /// The keeper (`keeper/src/programs.ts`) filters on these offsets.
+    #[test]
+    fn fixed_offsets() {
+        let mut data = Vec::new();
+        sample(vec![1; 10], 1).try_serialize(&mut data).unwrap();
+        assert_eq!(Binding::SOURCE_ID_OFFSET, 72);
+        assert_eq!(Binding::STATUS_OFFSET, 203);
+        assert_eq!(&data[Binding::SOURCE_ID_OFFSET..][..32], &[7; 32]);
+        assert_eq!(data[Binding::STATUS_OFFSET], BindingStatus::Live as u8);
     }
 }
