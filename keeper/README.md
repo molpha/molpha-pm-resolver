@@ -1,0 +1,66 @@
+# Resolver keeper
+
+A permissionless cranker for the Molpha Resolver. It holds no privileged key: anyone can run it, and
+a wrong attestation only fails its own transaction. It does hold a funded payer: SOL for the
+`resolve` fee and USDC for each x402 round (0.10 devnet USDC at T=3 on 2026-12-02).
+
+## What one pass does
+
+For each `Binding` with status `Live` (`getProgramAccounts`, memcmp on the discriminator and the
+status byte at offset 203):
+
+1. Skip if the pm-AMM market is resolved, its authority is not our auth PDA, or the clock (block
+   time) is before `observe_after`.
+2. Reuse the cached paid attestation if it still passes the checks; an attestation stays valid, so a
+   failed send never costs a second round.
+3. Otherwise read the source back from the on-chain preimage (the keeper cannot request a round by
+   source ID alone), check its keccak equals `source_id`, and preview it on
+   `POST /v1/source/preview` (free). A preview that errors, is inconclusive or returns a fallback
+   word stops here without paying.
+4. Pay one x402 round at `T = max(min_signatures, protocol min_signers)`. The 402 quote is checked
+   against the program's ProtocolConfig (price, treasury, USDC mint, request memo) before signing.
+   The attestation is written to the state file before anything else happens.
+5. Run the `resolve` checks locally in the program's order (source, quorum floor, `observe_after`,
+   future drift, void values) and predict the side.
+6. Compute the coalition key from the Registry snapshot the round names, simulate
+   `resolve` with a compute limit (250k by default; measured ~73k), and send only if the simulation
+   is clean.
+
+## Spending limits
+
+Paying needs `CONFIRM_SPEND=1`; without it the keeper previews and logs what it would pay.
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `MAX_ROUND_USDC` | 0.2 | Refuse a round priced above this |
+| `MAX_ROUNDS_PER_MARKET` | 2 | Paid rounds per market before giving up on it |
+| `MAX_SPEND_USDC` | 1 | Total USDC recorded in this state file |
+
+Only a 400, 402 or 409 answer comes before settlement; any other answer counts as spent.
+
+## Run
+
+```bash
+pnpm install
+KEYPAIR_PATH=~/keys/cranker.json pnpm keeper --once --dry-run        # read, preview, simulate; no spend, no send
+KEYPAIR_PATH=~/keys/cranker.json CONFIRM_SPEND=1 pnpm keeper          # loop every POLL_SECS (30)
+```
+
+Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`),
+`RESOLVER_PROGRAM_ID` (overrides `idl/molpha_resolver.json`), `KEEPER_STATE`
+(`.keeper-state.json`), `CU_LIMIT`, `CU_PRICE_MICROLAMPORTS`. Flags: `--once`, `--dry-run`,
+`--market=<pubkey>`.
+
+## IDLs and versions
+
+`idl/` vendors the resolver IDL (from `anchor build`; a test compares it with `target/idl` when
+present), pm-AMM `d5b407b`, and Molpha release `MoLFzbM…` (molpha-solana-program `27bbbe6`).
+`@molpha/sdk` is pinned to `0.3.0-dev-20261119103714`, the build molpha-scenarios used for S3;
+move to `0.3.0` once the npm release-age gate allows it (after 2026-12-03 20:29 UTC).
+
+## Tests
+
+`pnpm test` (offline): Binding offsets and decoding, the coalition key against a real submitter's,
+the signed rule compare, `preflight` against all three live HL rounds and each rejection, the
+preimage read-back, the state file, and that `fixtures/keeper_resolve_ix.json` is current. The Rust
+suite runs that instruction against the real program.

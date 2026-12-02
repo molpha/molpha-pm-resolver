@@ -481,3 +481,24 @@ fn every_live_round_of_the_pinned_candle_resolves_the_same_side() {
         }
     }
 }
+
+// ---------- keeper handoff ----------
+
+#[test]
+fn keeper_built_resolve_instruction_resolves() {
+    let hl = hl_rounds();
+    let att = &hl.rounds[0];
+    let mut env = Env::new();
+    let c = env.funded(1);
+    let (id, ix) = keeper_resolve_ix(&c.pubkey());
+    hl_market(&mut env, id, 725_000);
+    env.set_time((att.payload.timestamp / 1000) as i64 + 2);
+    let reg = env.account(&env.registry).unwrap();
+    let registry = env.registry;
+    let rust = ix_resolve(&c.pubkey(), id, &registry, att.clone(), coalition_key_from_registry(&reg.data, att));
+    assert_eq!(ix.program_id, rust.program_id);
+    assert_eq!(ix.accounts, rust.accounts, "keeper account metas");
+    assert_eq!(ix.data, rust.data, "keeper instruction data (attestation + coalition key)");
+    env.ok(&[ix], &[&c]);
+    assert_eq!(env.market(&pdas(id).market).winning_side, WIN_YES);
+}

@@ -1,0 +1,1512 @@
+{
+  "address": "A18xXEJtBoXnDHVRksVZajBo4YFLyxUqPMExntGwUsj4",
+  "metadata": {
+    "name": "molpha_resolver",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Resolves pm-AMM markets from Molpha attestations"
+  },
+  "instructions": [
+    {
+      "name": "append_preimage",
+      "docs": [
+        "Creator: append the next chunk of the source preimage."
+      ],
+      "discriminator": [
+        194,
+        226,
+        73,
+        249,
+        154,
+        155,
+        6,
+        225
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "binding.market",
+                "account": "Binding"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "chunk",
+          "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "claim_creator_fees",
+      "docs": [
+        "Anyone: move the creator fees the auth PDA collected to the creator's token account."
+      ],
+      "discriminator": [
+        0,
+        23,
+        125,
+        234,
+        156,
+        118,
+        134,
+        89
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "binding",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "binding.market",
+                "account": "Binding"
+              }
+            ]
+          }
+        },
+        {
+          "name": "auth",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "binding.market",
+                "account": "Binding"
+              }
+            ]
+          }
+        },
+        {
+          "name": "auth_fee_account",
+          "writable": true
+        },
+        {
+          "name": "creator_token_account",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_market",
+      "docs": [
+        "Creator: create the pm-AMM market with the auth PDA as `market.authority`."
+      ],
+      "discriminator": [
+        103,
+        226,
+        97,
+        235,
+        200,
+        188,
+        251,
+        254
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "auth",
+          "docs": [
+            "System-owned, zero-data PDA that becomes `market.authority` and pays pm-AMM's rent."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "collateral_mint"
+        },
+        {
+          "name": "yes_mint",
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "yes_metadata",
+          "writable": true
+        },
+        {
+          "name": "no_metadata",
+          "writable": true
+        },
+        {
+          "name": "auth_fee_account",
+          "docs": [
+            "The auth PDA's collateral account: pm-AMM pays the creator half of swap fees here."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "auth"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "collateral_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "token_metadata_program",
+          "address": "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "CreateMarketArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fallback_resolve",
+      "docs": [
+        "The binding's fallback key, only after `fallback_after` and only while unresolved."
+      ],
+      "discriminator": [
+        111,
+        254,
+        43,
+        75,
+        31,
+        240,
+        32,
+        87
+      ],
+      "accounts": [
+        {
+          "name": "resolver",
+          "signer": true
+        },
+        {
+          "name": "binding",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "auth",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "OutcomeSide"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_binding",
+      "docs": [
+        "Creator: bind a future pm-AMM market id to a Molpha source and a rule. The source preimage",
+        "can be sent in chunks (`append_preimage`) when it does not fit one transaction."
+      ],
+      "discriminator": [
+        35,
+        20,
+        101,
+        65,
+        13,
+        236,
+        110,
+        162
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "args.market_id"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                230,
+                11,
+                216,
+                166,
+                97,
+                199,
+                123,
+                207,
+                167,
+                171,
+                211,
+                156,
+                233,
+                61,
+                237,
+                53,
+                57,
+                36,
+                9,
+                216,
+                222,
+                103,
+                112,
+                255,
+                94,
+                34,
+                20,
+                176,
+                230,
+                154,
+                132,
+                194
+              ]
+            }
+          }
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "InitBindingArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve",
+      "docs": [
+        "Anyone: resolve the market from a valid attestation of its bound source."
+      ],
+      "discriminator": [
+        246,
+        150,
+        236,
+        206,
+        108,
+        63,
+        58,
+        10
+      ],
+      "accounts": [
+        {
+          "name": "cranker",
+          "signer": true
+        },
+        {
+          "name": "binding",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "auth",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "registry",
+          "docs": [
+            "liveness at the clock checked here."
+          ]
+        },
+        {
+          "name": "pm_amm_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        }
+      ],
+      "args": [
+        {
+          "name": "attestation",
+          "type": {
+            "defined": {
+              "name": "Attestation"
+            }
+          }
+        },
+        {
+          "name": "coalition_key",
+          "type": {
+            "defined": {
+              "name": "CoalitionKey"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Binding",
+      "discriminator": [
+        148,
+        194,
+        179,
+        54,
+        81,
+        210,
+        85,
+        178
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "FallbackResolved",
+      "discriminator": [
+        17,
+        176,
+        25,
+        171,
+        77,
+        184,
+        51,
+        253
+      ]
+    },
+    {
+      "name": "MarketCreated",
+      "discriminator": [
+        88,
+        184,
+        130,
+        231,
+        226,
+        84,
+        6,
+        58
+      ]
+    },
+    {
+      "name": "Resolved",
+      "discriminator": [
+        148,
+        46,
+        187,
+        66,
+        35,
+        1,
+        255,
+        147
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "EndTooSoon",
+      "msg": "end_ts must be more than 300 s in the future"
+    },
+    {
+      "code": 6001,
+      "name": "ObserveTooEarly",
+      "msg": "observe_after must be at least end_ts + 60 s"
+    },
+    {
+      "code": 6002,
+      "name": "ZeroMinSignatures",
+      "msg": "min_signatures must be at least 1"
+    },
+    {
+      "code": 6003,
+      "name": "BadPreimageLength",
+      "msg": "preimage length out of range"
+    },
+    {
+      "code": 6004,
+      "name": "TooManyVoidValues",
+      "msg": "too many void values"
+    },
+    {
+      "code": 6005,
+      "name": "RuleNotAllowedForKind",
+      "msg": "only EQ is allowed for word values"
+    },
+    {
+      "code": 6006,
+      "name": "BadFallback",
+      "msg": "fallback_after too early, or fallback key invalid"
+    },
+    {
+      "code": 6007,
+      "name": "MarketExists",
+      "msg": "the pm-AMM market already exists"
+    },
+    {
+      "code": 6008,
+      "name": "SourceIdMismatch",
+      "msg": "keccak256(preimage) does not equal source_id"
+    },
+    {
+      "code": 6009,
+      "name": "BadBindingStatus",
+      "msg": "binding is not in the expected state"
+    },
+    {
+      "code": 6010,
+      "name": "MarketMismatch",
+      "msg": "pm-AMM market does not match the binding"
+    },
+    {
+      "code": 6011,
+      "name": "InvalidRegistry",
+      "msg": "registry account is not a live Molpha registry"
+    },
+    {
+      "code": 6012,
+      "name": "WrongSource",
+      "msg": "attestation is for another source"
+    },
+    {
+      "code": 6013,
+      "name": "BelowMinSignatures",
+      "msg": "attestation signed at a lower threshold than the binding requires"
+    },
+    {
+      "code": 6014,
+      "name": "ObservedTooEarly",
+      "msg": "round observed before observe_after"
+    },
+    {
+      "code": 6015,
+      "name": "TimestampInFuture",
+      "msg": "round timestamp is in the future"
+    },
+    {
+      "code": 6016,
+      "name": "InvalidAttestation",
+      "msg": "attestation signature does not verify"
+    },
+    {
+      "code": 6017,
+      "name": "FallbackValue",
+      "msg": "signed value is a policy fallback, not a result"
+    },
+    {
+      "code": 6018,
+      "name": "NotFallbackResolver",
+      "msg": "signer is not the fallback resolver"
+    },
+    {
+      "code": 6019,
+      "name": "FallbackNotOpen",
+      "msg": "fallback window not open yet"
+    },
+    {
+      "code": 6020,
+      "name": "AlreadyResolved",
+      "msg": "market already resolved"
+    }
+  ],
+  "types": [
+    {
+      "name": "Attestation",
+      "docs": [
+        "Payload plus aggregate Schnorr signature."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "payload",
+            "type": {
+              "defined": {
+                "name": "AttestationPayload"
+              }
+            }
+          },
+          {
+            "name": "signature",
+            "type": {
+              "defined": {
+                "name": "SchnorrSignature"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "AttestationPayload",
+      "docs": [
+        "Signed oracle attestation payload."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "value",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "source_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "registry_version",
+            "type": "u32"
+          },
+          {
+            "name": "signatures_required",
+            "type": "u8"
+          },
+          {
+            "name": "timestamp",
+            "docs": [
+              "Round time in unix **milliseconds**."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Binding",
+      "docs": [
+        "PDA `[\"binding\", market]`. Fixed-size fields first so `source_id` sits at a fixed offset",
+        "(8 + 32 + 32 = 72) for `getProgramAccounts` memcmp filters."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "value_kind",
+            "type": {
+              "defined": {
+                "name": "ValueKind"
+              }
+            }
+          },
+          {
+            "name": "rule_op",
+            "type": {
+              "defined": {
+                "name": "RuleOp"
+              }
+            }
+          },
+          {
+            "name": "rule_threshold",
+            "docs": [
+              "Threshold in the source's value encoding."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "min_signatures",
+            "type": "u8"
+          },
+          {
+            "name": "observe_after",
+            "docs": [
+              "Earliest round time (unix seconds) accepted."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "fallback_resolver",
+            "docs": [
+              "`Pubkey::default()` = no fallback."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "fallback_after",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "BindingStatus"
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "auth_bump",
+            "type": "u8"
+          },
+          {
+            "name": "preimage_len",
+            "type": "u16"
+          },
+          {
+            "name": "void_values",
+            "docs": [
+              "Signed values that are policy fallbacks, never results."
+            ],
+            "type": {
+              "vec": {
+                "array": [
+                  "u8",
+                  32
+                ]
+              }
+            }
+          },
+          {
+            "name": "source_preimage",
+            "docs": [
+              "Canonical Molpha source bytes; `keccak256(source_preimage) == source_id`."
+            ],
+            "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BindingStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Writing"
+          },
+          {
+            "name": "Ready"
+          },
+          {
+            "name": "Live"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CoalitionKey",
+      "docs": [
+        "Affine coalition key `Σ X_i = (x, y)`, big-endian: an untrusted verification input.",
+        "",
+        "Supplying it lets the verifier check its Jacobian sum against the key instead of normalizing",
+        "the sum with a field inversion (see [`CoalitionAccumulator::compressed_pubkey_with_key`]).",
+        "It is a property of the point, not of the verifier's arithmetic: any secp256k1 library",
+        "computes it as the plain sum of the signers' public keys, in any order.",
+        "",
+        "Not part of the signed message or the cross-VM [`crate::Attestation`]; carry it next to the",
+        "attestation, e.g. in Solana instruction data."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "x",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "y",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreateMarketArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "initial_price_bps",
+            "type": "u16"
+          },
+          {
+            "name": "rent_budget",
+            "docs": [
+              "Lamports moved into the auth PDA to pay pm-AMM's rent; what is left is swept back."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FallbackResolved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "OutcomeSide"
+              }
+            }
+          },
+          {
+            "name": "resolver",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InitBindingArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "source_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "preimage_len",
+            "docs": [
+              "Total preimage length; the first `preimage_chunk.len()` bytes are sent here."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "preimage_chunk",
+            "type": "bytes"
+          },
+          {
+            "name": "value_kind",
+            "type": {
+              "defined": {
+                "name": "ValueKind"
+              }
+            }
+          },
+          {
+            "name": "rule_op",
+            "type": {
+              "defined": {
+                "name": "RuleOp"
+              }
+            }
+          },
+          {
+            "name": "rule_threshold",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "min_signatures",
+            "type": "u8"
+          },
+          {
+            "name": "observe_after",
+            "type": "i64"
+          },
+          {
+            "name": "fallback_resolver",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "fallback_after",
+            "docs": [
+              "Ignored without a fallback resolver."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "void_values",
+            "type": {
+              "vec": {
+                "array": [
+                  "u8",
+                  32
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Market",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "collateral_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "yes_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "no_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "l_zero",
+            "type": "u128"
+          },
+          {
+            "name": "reserve_yes",
+            "type": "u128"
+          },
+          {
+            "name": "reserve_no",
+            "type": "u128"
+          },
+          {
+            "name": "last_accrual_ts",
+            "type": "i64"
+          },
+          {
+            "name": "cum_yes_per_share",
+            "type": "u128"
+          },
+          {
+            "name": "cum_no_per_share",
+            "type": "u128"
+          },
+          {
+            "name": "total_yes_distributed",
+            "type": "u64"
+          },
+          {
+            "name": "total_no_distributed",
+            "type": "u64"
+          },
+          {
+            "name": "total_lp_shares",
+            "type": "u128"
+          },
+          {
+            "name": "resolved",
+            "type": "bool"
+          },
+          {
+            "name": "winning_side",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "name",
+            "type": {
+              "array": [
+                "u8",
+                64
+              ]
+            }
+          },
+          {
+            "name": "initial_price_bps",
+            "type": "u16"
+          },
+          {
+            "name": "group",
+            "type": "pubkey"
+          },
+          {
+            "name": "unclaimed_excess_yes",
+            "type": "u64"
+          },
+          {
+            "name": "unclaimed_excess_no",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "binding",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "observe_after",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutcomeSide",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Yes"
+          },
+          {
+            "name": "No"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Resolved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "timestamp_ms",
+            "docs": [
+              "Round time, unix milliseconds."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "registry_version",
+            "type": "u32"
+          },
+          {
+            "name": "signatures_required",
+            "type": "u8"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "OutcomeSide"
+              }
+            }
+          },
+          {
+            "name": "cranker",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RuleOp",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Gt"
+          },
+          {
+            "name": "Gte"
+          },
+          {
+            "name": "Lt"
+          },
+          {
+            "name": "Lte"
+          },
+          {
+            "name": "Eq"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SchnorrSignature",
+      "docs": [
+        "Aggregate Schnorr signature material."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "agg_sig_s",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "commitment",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "signers_bitmap",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ValueKind",
+      "docs": [
+        "How the 32-byte signed value is read. Set by the source's `output.type`."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Int256"
+          },
+          {
+            "name": "Uint256"
+          },
+          {
+            "name": "Word"
+          }
+        ]
+      }
+    }
+  ]
+}

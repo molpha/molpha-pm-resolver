@@ -22,3 +22,11 @@ All three rounds signed 72.597 (`0x0b13d2`) with different signer sets (bitmaps 
 
 Hyperliquid keeps ~5000 candles per interval: a 1m candle stops being served after ~3.5 days
 (then the source fails closed: `index 0 out of range`); 1h candles were still served 60 days back.
+
+## `keeper_resolve_ix.json`
+
+The `resolve` instruction the TS keeper builds (`keeper/src/golden.ts`, `pnpm golden`) for HL round 0
+on market id 1000, with the coalition key it computes from the Registry v5 fixture and a placeholder
+cranker in slot 0. The Rust test `keeper_built_resolve_instruction_resolves` checks it equals the
+Rust-built instruction byte for byte and resolves the market; the keeper's `pnpm test` checks the
+file is current.
