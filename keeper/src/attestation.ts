@@ -3,9 +3,13 @@
  * coalition-key hint, and the same checks `resolve` runs, in its order, so the keeper never pays a
  * transaction fee for a resolve that must fail.
  */
-import { BN } from "@anchor-lang/core";
+import anchor from "@anchor-lang/core";
 import { computeCoalitionKey, decodeRegistryAccount, hexToBytes, resolveSignerKeys, type CoalitionKey } from "@molpha/sdk";
 import type { BindingView, RuleOp, ValueKind } from "./programs.js";
+
+// `BN` is a getter on Anchor's CommonJS exports, which Node 22/23 do not expose as a named ESM
+// import; the default import (module.exports) has it on every Node version.
+export const BN = anchor.BN;
 
 /** `data.attestation` of a `POST /v1/x402/execute` answer. */
 export interface GatewayAttestation {
