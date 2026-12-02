@@ -29,6 +29,8 @@ status byte at offset 203):
 ## Spending limits
 
 Paying needs `CONFIRM_SPEND=1`; without it the keeper previews and logs what it would pay.
+`--dry-run` never pays, even with `CONFIRM_SPEND=1`: it stops before the x402 payment and only
+simulates `resolve` for a market that already has a paid attestation in the state file.
 
 | Env | Default | Meaning |
 | --- | --- | --- |
@@ -42,7 +44,7 @@ Only a 400, 402 or 409 answer comes before settlement; any other answer counts a
 
 ```bash
 pnpm install
-KEYPAIR_PATH=~/keys/cranker.json pnpm keeper --once --dry-run        # read, preview, simulate; no spend, no send
+KEYPAIR_PATH=~/keys/cranker.json pnpm keeper --once --dry-run        # read and preview; simulate only with a cached attestation; never pays or sends
 KEYPAIR_PATH=~/keys/cranker.json CONFIRM_SPEND=1 pnpm keeper          # loop every POLL_SECS (30)
 ```
 
