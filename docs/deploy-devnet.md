@@ -23,7 +23,7 @@ the test suite ran against (sha256 pinned in `scripts/fetch-fixtures.sh`).
 
 | Step | Cost |
 | --- | --- |
-| First deploy | **1.745 SOL needed**: 0.847 SOL stays as program-data rent (328,888-byte binary), 0.847 SOL upload buffer is refunded, ~0.05 SOL fees |
+| First deploy | **1.85 SOL needed**: 0.900 SOL stays as program-data rent (349,448-byte sBPF v2 binary), 0.900 SOL upload buffer is refunded, ~0.05 SOL fees |
 | Upgrade | About the same needed while uploading; the buffer is refunded. Program data auto-extends if the binary grows |
 | Create a market (1h HL candle) | ~0.05 SOL: binding rent ~0.008 (1,068 bytes) + pm-AMM accounts ~0.041; `rent_budget` 0.1 SOL is lent and swept back |
 | Seed liquidity | Any amount of mUSDC; pm-AMM's deposit costs ~426k CU |
@@ -48,10 +48,14 @@ Never print, paste or commit a keypair. Grep staged changes for keys before ever
 ```bash
 git switch main && git pull --ff-only
 scripts/fetch-fixtures.sh          # devnet pm-AMM + Metaplex binaries, sha256-checked
-anchor build                       # target/deploy/molpha_resolver.so + target/idl
+anchor build --arch v2             # target/deploy/molpha_resolver.so + target/idl
 cargo test --workspace --locked
 (cd keeper && pnpm install --frozen-lockfile && pnpm test)
 ```
+
+Build with `--arch v2`. Anchor 1.2.1 defaults to sBPF v3, which neither devnet nor mainnet enables
+(feature `BUwGLeF3…` is inactive on both as of 2026-12-03; v1 and v2 are active). A v3 binary passes
+every LiteSVM test and then fails to deploy.
 
 ### 1. Preflight (read-only)
 
@@ -62,7 +66,8 @@ DEPLOYER_KEYPAIR=~/keys/resolver-deployer.json scripts/deploy/preflight.sh --wit
 It checks:
 - the toolchain (solana-cli 3.1.10, anchor 1.2.1) and that the RPC is devnet;
 - that the program ID agrees in the keypair, `declare_id!`, `Anchor.toml`, `target/idl` and `keeper/idl`;
-- that the `.so` is newer than every source and the keeper IDL is current;
+- that the `.so` is newer than every source, is the pinned sBPF version (v2), and that version is
+  enabled on the cluster; that the keeper IDL is current;
 - that the devnet dependencies (pm-AMM, Metaplex, Molpha registry, mUSDC) are present and unchanged;
 - whether this is a first deploy or an upgrade, and the deployer's balance.
 
@@ -149,7 +154,7 @@ market (`resolved`, `winning_side`: 1 = Yes, 2 = No).
 
 ## Upgrades
 
-1. Rebuild (`anchor build`), test, run preflight; it reports an UPGRADE when the program exists.
+1. Rebuild (`anchor build --arch v2`), test, run preflight; it reports an UPGRADE when the program exists.
 2. `scripts/deploy/deploy.sh --yes`: same program ID, and program data auto-extends.
 3. `scripts/deploy/verify.sh`.
 
@@ -168,13 +173,14 @@ longer resolve. Do not do this while markets are open.
 ## Before mainnet (not in scope for the hackathon)
 
 - Make the upgrade authority a multisig, or finalize with `--final` once stable.
-- Use a verifiable build (`anchor build --verifiable`, needs Docker) and publish the hash.
+- Use a verifiable build (`anchor build --verifiable --arch v2`, needs Docker) and publish the hash.
 - Re-run the review: the trust assumptions in the README apply unchanged.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 | --- | --- |
+| Deploy: `Detected sbpf_version required by the executable which are not enabled` | Built as sBPF v3 (Anchor's default). Rebuild with `anchor build --arch v2`; nothing is uploaded or spent before this error |
 | `ProgramAccountNotFound` in simulation | The resolver is not deployed on that cluster, or `RESOLVER_PROGRAM_ID` points elsewhere |
 | `MaxLoadedAccountsDataSizeExceeded` or a 0-CU failure | A v1 transaction without its limits: an unset compute or loaded-data limit means 0. `market.ts` sets both |
 | "transaction too large" | Sent as base58; a v1 transaction over 1232 bytes must use `encoding: "base64"` |

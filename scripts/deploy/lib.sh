@@ -13,6 +13,10 @@ EXPECTED_PROGRAM_ID="${EXPECTED_PROGRAM_ID:-A18xXEJtBoXnDHVRksVZajBo4YFLyxUqPMEx
 DEPLOYER_KEYPAIR="${DEPLOYER_KEYPAIR:-}"
 # Priority fee for deploy transactions (micro-lamports per CU).
 CU_PRICE="${CU_PRICE:-10000}"
+# sBPF version to build: `anchor build --arch v2`. Anchor 1.2.1 defaults to v3, which devnet and
+# mainnet do not enable (feature BUwGLeF3…); a v3 binary fails to deploy with "Detected
+# sbpf_version required by the executable which are not enabled".
+SBPF_ARCH="v2"
 
 PM_AMM_ID="GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
 PM_AMM_SHA256="f8c52a12d4355fd6f1b9d82fd1e593513d7492791ec47f7e293cf697f5063460"
@@ -32,7 +36,20 @@ die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 rpc_host() { printf '%s' "$RPC_URL" | sed -E 's#^[a-z]+://([^/?]+).*#\1#'; }
 
 # Rent-exempt minimum in lamports for an account of $1 bytes.
-rent_lamports() { solana rent --lamports "$1" | awk '/Rent-exempt/{print $3}'; }
+rent_lamports() { solana rent --lamports --url "$RPC_URL" "$1" | awk '/Rent-exempt/{print $3}'; }
+
+# sBPF version of an ELF: the low byte of e_flags (offset 48).
+sbpf_version() { python3 -c 'import struct,sys; print(struct.unpack_from("<I", open(sys.argv[1], "rb").read(52), 48)[0])' "$1"; }
+# Feature gate that enables deploying sBPF version $1 (v0 needs none).
+sbpf_feature() {
+  case "$1" in
+    0) echo "" ;;
+    1) echo "JE86WkYvTrzW8HgNmrHY7dFYpCmSptUpKupbo2AdQ9cG" ;;
+    2) echo "F6UVKh1ujTEFK3en2SyAL3cdVnqko1FVEXWhmdLRu6WP" ;;
+    3) echo "BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC" ;;
+    *) echo "unknown" ;;
+  esac
+}
 
 file_size() { wc -c < "$1" | tr -d ' '; }
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }

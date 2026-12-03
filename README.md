@@ -44,7 +44,7 @@ corrections in the implementation plan).
 v1 transactions (SIMD-0385, up to 4096 bytes and 64 accounts) are active on devnet and mainnet
 (feature `txv1aq4p…`). `init_binding` with the whole preimage plus `create_market` measure 1763
 bytes for the 854-byte Hyperliquid source and 3085 bytes at the program's limits (2048-byte
-preimage, 4 void values), 171k CU. `keeper/src/market.ts` builds it with `@solana/kit`
+preimage, 4 void values), 176k CU (sBPF v2 build). `keeper/src/market.ts` builds it with `@solana/kit`
 (`createMarketV1Message`) and derives `value_kind` and `void_values` from the source.
 
 - In v1 an **unset compute-unit or loaded-data limit means 0**: set both in the message config
@@ -72,7 +72,8 @@ See [docs/deploy-devnet.md](docs/deploy-devnet.md). In short:
 
 ```bash
 scripts/fetch-fixtures.sh   # devnet pm-AMM + Metaplex binaries (sha256-pinned)
-anchor build                # rebuild before tests: LiteSVM loads target/deploy/molpha_resolver.so
+anchor build --arch v2      # rebuild before tests: LiteSVM loads target/deploy/molpha_resolver.so
+                            # v2, not Anchor's default v3: devnet and mainnet do not enable sBPF v3
 cargo test --workspace
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
 ```
