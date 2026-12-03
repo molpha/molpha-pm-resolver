@@ -21,8 +21,10 @@ pub struct InitBindingArgs {
     pub rule_threshold: [u8; 32],
     pub min_signatures: u8,
     pub observe_after: i64,
-    pub fallback_resolver: Option<Pubkey>,
-    /// Ignored without a fallback resolver.
+    /// Required: pm-AMM standalone markets have no void, so a market whose source stops answering
+    /// would otherwise lock its funds for good.
+    pub fallback_resolver: Pubkey,
+    /// At least `MIN_FALLBACK_DELAY_SECS` after `observe_after`.
     pub fallback_after: i64,
     pub void_values: Vec<[u8; 32]>,
 }
@@ -82,18 +84,11 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
         args.value_kind != ValueKind::Word || args.rule_op == RuleOp::Eq,
         ResolverError::RuleNotAllowedForKind
     );
-    let (fallback_resolver, fallback_after) = match args.fallback_resolver {
-        Some(key) => {
-            require!(
-                key != Pubkey::default()
-                    && args.fallback_after
-                        >= args.observe_after.saturating_add(MIN_FALLBACK_DELAY_SECS),
-                ResolverError::BadFallback
-            );
-            (key, args.fallback_after)
-        }
-        None => (Pubkey::default(), 0),
-    };
+    require!(
+        args.fallback_resolver != Pubkey::default()
+            && args.fallback_after >= args.observe_after.saturating_add(MIN_FALLBACK_DELAY_SECS),
+        ResolverError::BadFallback
+    );
     let market = &ctx.accounts.market;
     require!(
         market.data_is_empty() && market.owner == &System::id(),
@@ -115,8 +110,8 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
     binding.rule_threshold = args.rule_threshold;
     binding.min_signatures = args.min_signatures;
     binding.observe_after = args.observe_after;
-    binding.fallback_resolver = fallback_resolver;
-    binding.fallback_after = fallback_after;
+    binding.fallback_resolver = args.fallback_resolver;
+    binding.fallback_after = args.fallback_after;
     binding.status = BindingStatus::Writing;
     binding.bump = ctx.bumps.binding;
     binding.auth_bump = auth_bump;
