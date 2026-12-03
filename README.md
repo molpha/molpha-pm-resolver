@@ -52,8 +52,14 @@ preimage, 4 void values), 171k CU. `keeper/src/market.ts` builds it with `@solan
 - Send a v1 transaction over 1232 bytes with `encoding: "base64"`.
 - There is no chunked upload: `init_binding` takes the whole preimage. A source up to about 600
   bytes still fits a legacy `init_binding` (613 bytes measured 1070), but larger sources, such as
-  the 854-byte Hyperliquid candle, need a v1 transaction. Wallet support for signing v1 is not
-  verified yet.
+  the 854-byte Hyperliquid candle, need a v1 transaction.
+- **Decided (2026-12-03): market creation is v1-only.** In the announcements found on 2026-12-03
+  (newest dated 2 October) only Backpack signs v1; Phantom and Solflare had announced nothing, and
+  Ledger rejects v1 even through Phantom.
+  The app reads the wallet's Wallet Standard `solana:signTransaction` feature and offers creation
+  only when `supportedTransactionVersions` includes `1` (`@solana/wallet-standard-features`
+  ≥ 1.5.0); otherwise it asks for a v1 wallet (Backpack). Trading, liquidity and the keeper's
+  `resolve` (609 bytes) stay legacy-sized and work in any wallet.
 
 ## Build and test
 
