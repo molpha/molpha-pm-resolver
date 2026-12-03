@@ -30,3 +30,11 @@ on market id 1000, with the coalition key it computes from the Registry v5 fixtu
 cranker in slot 0. The Rust test `keeper_built_resolve_instruction_resolves` checks it equals the
 Rust-built instruction byte for byte and resolves the market; the keeper's `pnpm test` checks the
 file is current.
+
+## `keeper_create_v1.json`
+
+`init_binding` (whole 854-byte HL preimage) + `create_market` for market id 41 as the TS client
+builds them (`keeper/src/market.ts`, `pnpm golden`), with placeholder creator and collateral mint
+addresses, and the v1 wire size `@solana/kit` computed (1765). The Rust test
+`keeper_built_v1_create_matches_and_runs` checks both instructions equal the Rust builders byte for
+byte, that `solana-message` computes the same v1 size, and that the transaction creates the market.

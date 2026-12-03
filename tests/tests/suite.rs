@@ -1193,3 +1193,145 @@ fn compute_budgets() {
         meta.compute_units_consumed
     );
 }
+
+// ---------- v1 transactions (SIMD-0385, live on devnet and mainnet) ----------
+
+/// The HL candle binding with the whole 854-byte preimage in `init_binding` (no append).
+fn hl_one_shot_args(env: &mut Env, id: u64) -> InitBindingArgs {
+    let hl = hl_rounds();
+    let end_ts = hl.candle_start_secs + 60;
+    env.set_time(end_ts - 400);
+    InitBindingArgs {
+        market_id: id,
+        end_ts,
+        source_id: keccak(&hl.canonical),
+        preimage_len: hl.canonical.len() as u16,
+        preimage_chunk: hl.canonical.clone(),
+        value_kind: ValueKind::Int256,
+        rule_op: RuleOp::Gt,
+        rule_threshold: int256(725_000),
+        min_signatures: 3,
+        observe_after: end_ts + 60,
+        fallback_resolver: FALLBACK_KEY,
+        fallback_after: end_ts + 60 + 86_400,
+        void_values: vec![],
+    }
+}
+
+#[test]
+fn one_v1_transaction_binds_and_creates_the_market() {
+    let mut env = Env::new();
+    let id = 41;
+    let args = hl_one_shot_args(&mut env, id);
+    let creator = env.funded(10);
+    let mint = env.collateral_mint;
+    let ixs = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+    ];
+    let (r, size) = env.send_v1(&ixs, &[&creator], 400_000);
+    println!("init_binding (854 B preimage) + create_market as one v1 tx: {size} bytes");
+    assert!(
+        size > 1232,
+        "this pair does not fit a legacy transaction ({size} B)"
+    );
+    assert!(size <= 4096, "v1 limit ({size} B)");
+    let meta = r.unwrap_or_else(|f| panic!("{:?}\n{}", f.err, f.meta.logs.join("\n")));
+    println!("CU: {}", meta.compute_units_consumed);
+
+    let p = pdas(id);
+    assert_eq!(env.binding(&p.binding).status, BindingStatus::Live);
+    assert_eq!(
+        env.binding(&p.binding).source_preimage,
+        hl_rounds().canonical
+    );
+    assert_eq!(env.market(&p.market).authority, p.auth);
+    assert_eq!(env.lamports(&p.auth), 0);
+
+    // And the market resolves from the live rounds as before.
+    let hl = hl_rounds();
+    let att = &hl.rounds[0];
+    env.set_time((att.payload.timestamp / 1000) as i64 + 2);
+    let reg = env.account(&env.registry).unwrap();
+    let ck = coalition_key_from_registry(&reg.data, att);
+    let c = env.funded(1);
+    let registry = env.registry;
+    env.ok(
+        &[ix_resolve(&c.pubkey(), id, &registry, att.clone(), ck)],
+        &[&c],
+    );
+    assert_eq!(env.market(&p.market).winning_side, WIN_YES);
+}
+
+#[test]
+fn a_failed_create_leaves_no_binding_behind() {
+    // Atomic: when create_market fails, init_binding in the same transaction is undone too, so
+    // there is no window in which a stranger can take the market id after the binding lands.
+    let mut env = Env::new();
+    let id = 42;
+    let args = hl_one_shot_args(&mut env, id);
+    let creator = env.funded(10);
+    let mint = env.collateral_mint;
+    let mut broke = create_args();
+    broke.rent_budget = 0; // the auth PDA cannot pay pm-AMM's rent
+    let ixs = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, broke),
+    ];
+    let (r, _) = env.send_v1(&ixs, &[&creator], 400_000);
+    assert!(r.is_err());
+    assert!(
+        env.account(&pdas(id).binding).is_none(),
+        "binding rolled back with the failed create"
+    );
+    assert!(env.account(&pdas(id).market).is_none());
+}
+
+#[test]
+fn the_largest_binding_and_create_fit_one_v1_transaction() {
+    // MAX_PREIMAGE_LEN (2048) in one chunk, 4 void values, plus create_market: size only.
+    let mut env = Env::new();
+    let id = 43;
+    let mut args = hl_one_shot_args(&mut env, id);
+    let pre = vec![b'x'; 2048];
+    args.source_id = keccak(&pre);
+    args.preimage_len = 2048;
+    args.preimage_chunk = pre;
+    args.void_values = vec![[0xff; 32]; 4];
+    let creator = Keypair::new();
+    let mint = env.collateral_mint;
+    let ixs = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+    ];
+    let (_, size) = v1_transaction(&ixs, &[&creator], env.svm.latest_blockhash(), 400_000);
+    println!("largest binding + create_market as one v1 tx: {size} bytes");
+    assert!(size <= 4096, "{size} B");
+}
+
+#[test]
+fn keeper_built_v1_create_matches_and_runs() {
+    let mut env = Env::new();
+    let creator = env.funded(10);
+    let (id, mint, ixs, kit_size) = keeper_create_v1(&creator.pubkey());
+    env.svm
+        .set_account(mint, mint_account(&env.mint_authority.pubkey(), 6))
+        .unwrap();
+    let args = hl_one_shot_args(&mut env, id);
+    let rust = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+    ];
+    for (ts, rs) in ixs.iter().zip(rust.iter()) {
+        assert_eq!(ts.program_id, rs.program_id);
+        assert_eq!(ts.accounts, rs.accounts, "account metas");
+        assert_eq!(ts.data, rs.data, "instruction data");
+    }
+    let (r, size) = env.send_v1(&ixs, &[&creator], 400_000);
+    assert_eq!(
+        size, kit_size,
+        "@solana/kit and solana-message agree on the v1 wire size"
+    );
+    r.unwrap_or_else(|f| panic!("{:?}\n{}", f.err, f.meta.logs.join("\n")));
+    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Live);
+}

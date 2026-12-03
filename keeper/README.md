@@ -28,6 +28,17 @@ status byte at offset 203):
    `resolve` with a compute limit (250k by default; measured ~73k), and send only if the simulation
    is clean.
 
+## Market creation helper
+
+`src/market.ts` is for clients that create markets (the app, scripts), not for the keeper loop:
+
+- `createMarketV1Message(program, creator, spec, blockhash)`: `init_binding` (whole preimage) +
+  `create_market` as one unsigned v1 message, with the compute and loaded-data limits set (in v1
+  an unset limit means 0). Sign with the wallet, send base64-encoded.
+- `bindingFieldsFromSource(src)`: `value_kind` from `output.type`, `void_values` from the source's
+  fallback words. Never ask the creator for these.
+- `legacyCreatePlan(...)`: the same as separate legacy transactions, for wallets without v1.
+
 ## Spending limits
 
 Paying needs `CONFIRM_SPEND=1`; without it the keeper previews and logs what it would pay.

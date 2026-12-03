@@ -192,6 +192,19 @@ impl Env {
         self.send_raw(&all, signers)
     }
 
+    /// Sends one v1 transaction; returns the result and its wire size.
+    pub fn send_v1(
+        &mut self,
+        ixs: &[Instruction],
+        signers: &[&Keypair],
+        cu_limit: u32,
+    ) -> (TransactionResult, usize) {
+        let (tx, size) = v1_transaction(ixs, signers, self.svm.latest_blockhash(), cu_limit);
+        let r = self.svm.send_transaction(tx);
+        self.svm.expire_blockhash();
+        (r, size)
+    }
+
     pub fn send_raw(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TransactionResult {
         let payer = signers[0].pubkey();
         let msg = Message::new(ixs, Some(&payer));
@@ -348,6 +361,35 @@ pub fn expect_anchor_err(r: TransactionResult, err: anchor_lang::error::ErrorCod
             f.meta.logs.join("\n")
         ),
     }
+}
+
+/// Largest loaded-accounts data size a transaction may request (64 MiB).
+pub const MAX_LOADED_ACCOUNTS_DATA: u32 = 64 * 1024 * 1024;
+
+/// Compiles `ixs` into one v1 transaction (SIMD-0385: up to 4096 bytes, budgets in the message
+/// config instead of ComputeBudget instructions) and returns it with its wire size.
+///
+/// In v1 an unset compute-unit or loaded-data limit means **0**, not a default, so both are set.
+pub fn v1_transaction(
+    ixs: &[Instruction],
+    signers: &[&Keypair],
+    blockhash: solana_message::Hash,
+    cu_limit: u32,
+) -> (solana_transaction::versioned::VersionedTransaction, usize) {
+    use solana_message::{v1, VersionedMessage};
+    let config = v1::TransactionConfig::empty()
+        .with_compute_unit_limit(cu_limit)
+        .with_loaded_accounts_data_size_limit(MAX_LOADED_ACCOUNTS_DATA);
+    let msg = v1::Message::try_compile_with_config(&signers[0].pubkey(), ixs, blockhash, config)
+        .expect("compile v1 message");
+    // v1 writes signatures as a fixed array sized by the header (no length prefix).
+    let size = msg.serialize().len() + 64 * msg.header.num_required_signatures as usize;
+    let tx = solana_transaction::versioned::VersionedTransaction::try_new(
+        VersionedMessage::V1(msg),
+        signers,
+    )
+    .expect("sign v1 transaction");
+    (tx, size)
 }
 
 // ---------- instruction builders ----------
@@ -782,4 +824,42 @@ pub fn keeper_resolve_ix(cranker: &Pubkey) -> (u64, Instruction) {
         data: unhex(v["data"].as_str().unwrap()),
     };
     (v["marketId"].as_u64().unwrap(), ix)
+}
+
+/// `fixtures/keeper_create_v1.json`: `init_binding` + `create_market` as the TS client builds them
+/// (`keeper/src/market.ts` via `golden.ts`), with its creator placeholder replaced by `creator`.
+/// Returns the market id, the collateral mint the fixture names, the instructions and the v1 size
+/// `@solana/kit` computed.
+pub fn keeper_create_v1(creator: &Pubkey) -> (u64, Pubkey, Vec<Instruction>, usize) {
+    let v: serde_json::Value =
+        serde_json::from_slice(&read_fixture("keeper_create_v1.json")).unwrap();
+    let placeholder = Pubkey::from_str_const(v["creator"].as_str().unwrap());
+    let ixs = v["instructions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|ix| Instruction {
+            program_id: Pubkey::from_str_const(ix["programId"].as_str().unwrap()),
+            accounts: ix["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|k| {
+                    let key = Pubkey::from_str_const(k["pubkey"].as_str().unwrap());
+                    AccountMeta {
+                        pubkey: if key == placeholder { *creator } else { key },
+                        is_signer: k["isSigner"].as_bool().unwrap(),
+                        is_writable: k["isWritable"].as_bool().unwrap(),
+                    }
+                })
+                .collect(),
+            data: unhex(ix["data"].as_str().unwrap()),
+        })
+        .collect();
+    (
+        v["marketId"].as_u64().unwrap(),
+        Pubkey::from_str_const(v["collateralMint"].as_str().unwrap()),
+        ixs,
+        v["v1Size"].as_u64().unwrap() as usize,
+    )
 }
