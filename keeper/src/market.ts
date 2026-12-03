@@ -7,7 +7,7 @@
  * The binding's `value_kind` and `void_values` come from the source itself (`bindingFieldsFromSource`),
  * never from user input: the program cannot parse the preimage to check them.
  */
-import { type Program, web3 } from "@anchor-lang/core";
+import { AnchorProvider, Program, Wallet, web3, type Idl } from "@anchor-lang/core";
 import {
   AccountRole,
   address,
@@ -25,7 +25,7 @@ import {
 } from "@solana/kit";
 import { fallbackWords, hexToBytes, type ParsedSource } from "@molpha/sdk";
 import { BN } from "./attestation.js";
-import { authPda, bindingPda, marketPda, PM_AMM_PROGRAM_ID, type RuleOp, type ValueKind } from "./programs.js";
+import { authPda, bindingPda, marketPda, PM_AMM_IDL, PM_AMM_PROGRAM_ID, type RuleOp, type ValueKind } from "./programs.js";
 
 export const MPL_TOKEN_METADATA_ID = new web3.PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 const TOKEN_PROGRAM_ID = new web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -41,11 +41,13 @@ export const MIN_FALLBACK_DELAY_SECS = 86_400;
 export const V1_MAX_TRANSACTION_SIZE = 4096;
 /** In v1 an unset compute-unit or loaded-data limit means 0, not a default: always set both. */
 export const CREATE_CU_LIMIT = 400_000; // measured 171k for init_binding + create_market
+/** With pm-AMM `deposit_liquidity` appended: measured 597k (the deposit alone is ~426k). */
+export const CREATE_WITH_LIQUIDITY_CU_LIMIT = 800_000;
 export const MAX_LOADED_ACCOUNTS_DATA = 64 * 1024 * 1024;
 
-const pda = (programId: web3.PublicKey, ...seeds: (Buffer | Uint8Array)[]) =>
+export const pda = (programId: web3.PublicKey, ...seeds: (Buffer | Uint8Array)[]) =>
   web3.PublicKey.findProgramAddressSync(seeds, programId)[0];
-const ata = (owner: web3.PublicKey, mint: web3.PublicKey) =>
+export const ata = (owner: web3.PublicKey, mint: web3.PublicKey) =>
   pda(ATA_PROGRAM_ID, owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer());
 const metadataPda = (mint: web3.PublicKey) =>
   pda(MPL_TOKEN_METADATA_ID, Buffer.from("metadata"), MPL_TOKEN_METADATA_ID.toBuffer(), mint.toBuffer());
@@ -161,6 +163,35 @@ export async function createMarketInstruction(program: Program, creator: web3.Pu
     .instruction();
 }
 
+/** pm-AMM client over its published IDL (d5b407b), for instructions the resolver does not wrap. */
+export function pmAmmProgram(connection: web3.Connection): Program {
+  return new Program(PM_AMM_IDL as Idl, new AnchorProvider(connection, new Wallet(web3.Keypair.generate()), {}));
+}
+
+/** pm-AMM `deposit_liquidity`: anyone may seed a market; swaps fail until someone does. */
+export async function depositLiquidityInstruction(
+  pm: Program,
+  signer: web3.PublicKey,
+  marketId: bigint,
+  collateralMint: web3.PublicKey,
+  amountAtomic: bigint,
+) {
+  const market = marketPda(marketId);
+  return pm.methods
+    .depositLiquidity!(new BN(amountAtomic.toString()))
+    .accountsStrict({
+      signer,
+      market,
+      collateralMint,
+      vault: pda(PM_AMM_PROGRAM_ID, Buffer.from("vault"), market.toBuffer()),
+      userCollateral: ata(signer, collateralMint),
+      lpPosition: pda(PM_AMM_PROGRAM_ID, Buffer.from("lp"), market.toBuffer(), signer.toBuffer()),
+      systemProgram: web3.SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+    })
+    .instruction();
+}
+
 /** A web3.js instruction as a kit instruction. */
 export function toKitInstruction(ix: web3.TransactionInstruction): Instruction {
   return {
@@ -184,13 +215,20 @@ export function toKitInstruction(ix: web3.TransactionInstruction): Instruction {
  * creator pays and signs. Sign it with the wallet and send it base64-encoded (a v1 transaction over
  * 1232 bytes needs `encoding: "base64"` on `sendTransaction`).
  */
-export async function createMarketV1Message(program: Program, creator: web3.PublicKey, spec: MarketSpec, blockhash: { blockhash: string; lastValidBlockHeight: bigint }) {
-  const ixs = [await initBindingInstruction(program, creator, spec), await createMarketInstruction(program, creator, spec)];
+export async function createMarketV1Message(
+  program: Program,
+  creator: web3.PublicKey,
+  spec: MarketSpec,
+  blockhash: { blockhash: string; lastValidBlockHeight: bigint },
+  /** Appended after `create_market`, e.g. `depositLiquidityInstruction` to seed the market. */
+  extra: web3.TransactionInstruction[] = [],
+) {
+  const ixs = [await initBindingInstruction(program, creator, spec), await createMarketInstruction(program, creator, spec), ...extra];
   const message = pipe(
     createTransactionMessage({ version: 1 }),
     (m) => setTransactionMessageFeePayer(address(creator.toBase58()), m),
     (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash.blockhash as Blockhash, lastValidBlockHeight: blockhash.lastValidBlockHeight }, m),
-    (m) => setTransactionMessageComputeUnitLimit(CREATE_CU_LIMIT, m),
+    (m) => setTransactionMessageComputeUnitLimit(extra.length > 0 ? CREATE_WITH_LIQUIDITY_CU_LIMIT : CREATE_CU_LIMIT, m),
     (m) => setTransactionMessageLoadedAccountsDataSizeLimit(MAX_LOADED_ACCOUNTS_DATA, m),
     (m) => appendTransactionMessageInstructions(ixs.map(toKitInstruction), m),
   );
