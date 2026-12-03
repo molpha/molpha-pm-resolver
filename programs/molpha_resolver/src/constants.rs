@@ -9,7 +9,7 @@ pub const MPL_TOKEN_METADATA_ID: Pubkey =
     Pubkey::from_str_const("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 
 /// Largest canonical source preimage a binding stores (the protocol cap is 8 KiB).
-pub const MAX_PREIMAGE_LEN: u16 = 2048;
+pub const MAX_PREIMAGE_LEN: usize = 2048;
 /// Values a source's policy may sign instead of a result (`fallbackWords`).
 pub const MAX_VOID_VALUES: usize = 4;
 /// pm-AMM requires `end_ts > now + 300`.

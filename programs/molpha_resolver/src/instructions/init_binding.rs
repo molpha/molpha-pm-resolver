@@ -13,9 +13,8 @@ pub struct InitBindingArgs {
     pub market_id: u64,
     pub end_ts: i64,
     pub source_id: [u8; 32],
-    /// Total preimage length; the first `preimage_chunk.len()` bytes are sent here.
-    pub preimage_len: u16,
-    pub preimage_chunk: Vec<u8>,
+    /// The whole canonical source; `keccak256(source_preimage)` must equal `source_id`.
+    pub source_preimage: Vec<u8>,
     pub value_kind: ValueKind,
     pub rule_op: RuleOp,
     pub rule_threshold: [u8; 32],
@@ -46,7 +45,7 @@ pub struct InitBinding<'info> {
     #[account(
         init,
         payer = creator,
-        space = Binding::space(args.preimage_len, args.void_values.len()),
+        space = Binding::space(args.source_preimage.len(), args.void_values.len()),
         seeds = [BINDING_SEED, market.key().as_ref()],
         bump,
     )]
@@ -71,10 +70,12 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
         ResolverError::MinSignaturesTooLow
     );
     require!(
-        args.preimage_len >= 1
-            && args.preimage_len <= MAX_PREIMAGE_LEN
-            && args.preimage_chunk.len() <= args.preimage_len as usize,
+        !args.source_preimage.is_empty() && args.source_preimage.len() <= MAX_PREIMAGE_LEN,
         ResolverError::BadPreimageLength
+    );
+    require!(
+        hashv(&[args.source_preimage.as_slice()]).to_bytes() == args.source_id,
+        ResolverError::SourceIdMismatch
     );
     require!(
         args.void_values.len() <= MAX_VOID_VALUES,
@@ -112,24 +113,10 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
     binding.observe_after = args.observe_after;
     binding.fallback_resolver = args.fallback_resolver;
     binding.fallback_after = args.fallback_after;
-    binding.status = BindingStatus::Writing;
+    binding.status = BindingStatus::Ready;
     binding.bump = ctx.bumps.binding;
     binding.auth_bump = auth_bump;
-    binding.preimage_len = args.preimage_len;
     binding.void_values = args.void_values;
-    binding.source_preimage = args.preimage_chunk;
-
-    finalize_if_complete(binding)
-}
-
-/// Once every preimage byte has arrived, check it hashes to the bound source id.
-pub(crate) fn finalize_if_complete(binding: &mut Binding) -> Result<()> {
-    if binding.source_preimage.len() == binding.preimage_len as usize {
-        require!(
-            hashv(&[binding.source_preimage.as_slice()]).to_bytes() == binding.source_id,
-            ResolverError::SourceIdMismatch
-        );
-        binding.status = BindingStatus::Ready;
-    }
+    binding.source_preimage = args.source_preimage;
     Ok(())
 }

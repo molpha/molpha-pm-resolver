@@ -409,18 +409,6 @@ pub fn ix_init_binding(creator: &Pubkey, market_id: u64, args: InitBindingArgs) 
     }
 }
 
-pub fn ix_append_preimage(creator: &Pubkey, market_id: u64, chunk: Vec<u8>) -> Instruction {
-    Instruction {
-        program_id: molpha_resolver::ID,
-        accounts: molpha_resolver::accounts::AppendPreimage {
-            creator: *creator,
-            binding: pdas(market_id).binding,
-        }
-        .to_account_metas(None),
-        data: molpha_resolver::instruction::AppendPreimage { chunk }.data(),
-    }
-}
-
 pub fn ix_create_market(
     creator: &Pubkey,
     market_id: u64,
@@ -694,8 +682,7 @@ pub fn ecb_binding_args(market_id: u64, now: i64, threshold: [u8; 32]) -> InitBi
         market_id,
         end_ts,
         source_id: keccak(&preimage),
-        preimage_len: preimage.len() as u16,
-        preimage_chunk: preimage,
+        source_preimage: preimage,
         value_kind: ValueKind::Int256,
         rule_op: RuleOp::Gt,
         rule_threshold: threshold,

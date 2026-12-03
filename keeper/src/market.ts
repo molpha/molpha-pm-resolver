@@ -1,9 +1,8 @@
 /**
  * Market creation for clients (the app, scripts): `init_binding` + `create_market` in ONE v1
- * transaction (SIMD-0385, up to 4096 bytes, live on devnet and mainnet). One transaction is atomic,
- * so nobody can take the pm-AMM market id between the binding and the market, and the whole source
- * preimage (≤ 2048 bytes) fits without `append_preimage`. `legacyCreatePlan` splits the same work
- * into legacy transactions for clients that cannot send v1.
+ * transaction (SIMD-0385, up to 4096 bytes, live on devnet and mainnet). `init_binding` carries the
+ * whole source preimage (≤ 2048 bytes), and one transaction is atomic, so nobody can take the pm-AMM
+ * market id between the binding and the market.
  *
  * The binding's `value_kind` and `void_values` come from the source itself (`bindingFieldsFromSource`),
  * never from user input: the program cannot parse the preimage to check them.
@@ -43,9 +42,6 @@ export const V1_MAX_TRANSACTION_SIZE = 4096;
 /** In v1 an unset compute-unit or loaded-data limit means 0, not a default: always set both. */
 export const CREATE_CU_LIMIT = 400_000; // measured 171k for init_binding + create_market
 export const MAX_LOADED_ACCOUNTS_DATA = 64 * 1024 * 1024;
-/** Legacy chunk sizes that keep every transaction under 1232 bytes (measured, see the Rust suite). */
-export const LEGACY_FIRST_CHUNK = 500;
-export const LEGACY_APPEND_CHUNK = 900;
 
 const pda = (programId: web3.PublicKey, ...seeds: (Buffer | Uint8Array)[]) =>
   web3.PublicKey.findProgramAddressSync(seeds, programId)[0];
@@ -108,7 +104,7 @@ export interface MarketSpec {
 /** Enum argument for `program.methods`: `Program` camelCases variant names (`Int256` → `int256`). */
 const variant = (name: string) => ({ [name]: {} });
 
-function initArgs(spec: MarketSpec, chunk: Uint8Array) {
+function initArgs(spec: MarketSpec) {
   const { valueKind, voidValues } = bindingFieldsFromSource(spec.source);
   if (valueKind === "word" && spec.ruleOp !== "eq") throw new Error("a word value only takes EQ");
   if (spec.source.bytes.length > MAX_PREIMAGE_LEN) throw new Error(`source is ${spec.source.bytes.length} bytes, the program keeps ${MAX_PREIMAGE_LEN}`);
@@ -119,8 +115,7 @@ function initArgs(spec: MarketSpec, chunk: Uint8Array) {
     marketId: new BN(spec.marketId.toString()),
     endTs: new BN(spec.endTs),
     sourceId: Array.from(spec.source.id),
-    preimageLen: spec.source.bytes.length,
-    preimageChunk: Buffer.from(chunk),
+    sourcePreimage: Buffer.from(spec.source.bytes),
     valueKind: variant(valueKind),
     ruleOp: variant(spec.ruleOp),
     ruleThreshold: Array.from(spec.threshold),
@@ -132,17 +127,12 @@ function initArgs(spec: MarketSpec, chunk: Uint8Array) {
   };
 }
 
-export async function initBindingInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec, chunk = spec.source.bytes) {
+export async function initBindingInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec) {
   const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
   return program.methods
-    .initBinding!(initArgs(spec, chunk))
+    .initBinding!(initArgs(spec))
     .accountsStrict({ creator, market: a.market, binding: a.binding, systemProgram: web3.SystemProgram.programId })
     .instruction();
-}
-
-export async function appendPreimageInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec, chunk: Uint8Array) {
-  const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
-  return program.methods.appendPreimage!(Buffer.from(chunk)).accountsStrict({ creator, binding: a.binding }).instruction();
 }
 
 export async function createMarketInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec) {
@@ -208,20 +198,3 @@ export async function createMarketV1Message(program: Program, creator: web3.Publ
   if (size > V1_MAX_TRANSACTION_SIZE) throw new Error(`create transaction is ${size} bytes, over the v1 limit`);
   return { message, size, instructions: ixs };
 }
-
-/**
- * The same work as legacy transactions, in order: `init_binding` with the first chunk, one
- * `append_preimage` per further chunk, then `create_market`. Not atomic: between them anyone can
- * take the market id (then `close_binding` returns the rent).
- */
-export async function legacyCreatePlan(program: Program, creator: web3.PublicKey, spec: MarketSpec): Promise<web3.TransactionInstruction[][]> {
-  const bytes = spec.source.bytes;
-  const first = bytes.subarray(0, LEGACY_FIRST_CHUNK);
-  const plan: web3.TransactionInstruction[][] = [[await initBindingInstruction(program, creator, spec, first)]];
-  for (let off = first.length; off < bytes.length; off += LEGACY_APPEND_CHUNK) {
-    plan.push([await appendPreimageInstruction(program, creator, spec, bytes.subarray(off, off + LEGACY_APPEND_CHUNK))]);
-  }
-  plan.push([await createMarketInstruction(program, creator, spec)]);
-  return plan;
-}
-

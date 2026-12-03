@@ -35,6 +35,6 @@ file is current.
 
 `init_binding` (whole 854-byte HL preimage) + `create_market` for market id 41 as the TS client
 builds them (`keeper/src/market.ts`, `pnpm golden`), with placeholder creator and collateral mint
-addresses, and the v1 wire size `@solana/kit` computed (1765). The Rust test
+addresses, and the v1 wire size `@solana/kit` computed (1763). The Rust test
 `keeper_built_v1_create_matches_and_runs` checks both instructions equal the Rust builders byte for
 byte, that `solana-message` computes the same v1 size, and that the transaction creates the market.

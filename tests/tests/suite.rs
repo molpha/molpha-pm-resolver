@@ -186,8 +186,7 @@ fn rejects_attestation_for_another_source() {
     let mut l = live_market(|a| {
         let other = b"{\"v\":\"1\",\"other\":true}".to_vec();
         a.source_id = keccak(&other);
-        a.preimage_len = other.len() as u16;
-        a.preimage_chunk = other;
+        a.source_preimage = other;
     });
     let c = l.env.funded(1);
     let ix = resolve_ix(&l, &c, l.att.clone());
@@ -391,55 +390,6 @@ fn init_rejects_bad_rules() {
     init_err(|a| a.source_id[0] ^= 1, E::SourceIdMismatch);
 }
 
-#[test]
-fn preimage_in_chunks() {
-    let mut env = Env::new();
-    let creator = env.funded(10);
-    let now = env.now();
-    let id = 11;
-    let mut args = ecb_binding_args(id, now, int256(10_000));
-    let full = args.preimage_chunk.clone();
-    args.preimage_chunk = full[..200].to_vec();
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
-    let p = pdas(id);
-    assert_eq!(env.binding(&p.binding).status, BindingStatus::Writing);
-
-    // Creating the market before the preimage is complete fails.
-    let mint = env.collateral_mint;
-    expect_resolver_err(
-        env.send(
-            &[ix_create_market(
-                &creator.pubkey(),
-                id,
-                &mint,
-                create_args(),
-            )],
-            &[&creator],
-        ),
-        E::BadBindingStatus,
-    );
-
-    env.ok(
-        &[ix_append_preimage(
-            &creator.pubkey(),
-            id,
-            full[200..400].to_vec(),
-        )],
-        &[&creator],
-    );
-    env.ok(
-        &[ix_append_preimage(
-            &creator.pubkey(),
-            id,
-            full[400..].to_vec(),
-        )],
-        &[&creator],
-    );
-    let b = env.binding(&p.binding);
-    assert_eq!(b.status, BindingStatus::Ready);
-    assert_eq!(b.source_preimage, full);
-}
-
 // ---------- trading and creator fees ----------
 
 #[test]
@@ -604,47 +554,18 @@ fn coalition_key_helper_matches_the_real_submitter() {
     assert_eq!(coalition_key_from_registry(&reg.data, &att), ck);
 }
 
-/// Bind a market to the HL candle (preimage in two chunks), close it at the candle's close.
+/// Bind a market to the HL candle (whole 854-byte preimage) and create it in one v1 transaction.
 fn hl_market(env: &mut Env, id: u64, threshold: i128) -> Keypair {
-    let hl = hl_rounds();
-    let end_ts = hl.candle_start_secs + 60;
-    env.set_time(end_ts - 400);
+    let mut args = hl_one_shot_args(env, id);
+    args.rule_threshold = int256(threshold);
     let creator = env.funded(10);
-    let pre = hl.canonical.clone();
-    let args = InitBindingArgs {
-        market_id: id,
-        end_ts,
-        source_id: keccak(&pre),
-        preimage_len: pre.len() as u16,
-        preimage_chunk: pre[..500].to_vec(),
-        value_kind: ValueKind::Int256,
-        rule_op: RuleOp::Gt,
-        rule_threshold: int256(threshold),
-        min_signatures: 3,
-        observe_after: end_ts + 60,
-        fallback_resolver: FALLBACK_KEY,
-        fallback_after: end_ts + 60 + 86_400,
-        void_values: vec![],
-    };
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
-    env.ok(
-        &[ix_append_preimage(
-            &creator.pubkey(),
-            id,
-            pre[500..].to_vec(),
-        )],
-        &[&creator],
-    );
     let mint = env.collateral_mint;
-    env.ok(
-        &[ix_create_market(
-            &creator.pubkey(),
-            id,
-            &mint,
-            create_args(),
-        )],
-        &[&creator],
-    );
+    let ixs = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+    ];
+    let (r, _) = env.send_v1(&ixs, &[&creator], 400_000);
+    r.unwrap_or_else(|f| panic!("{:?}\n{}", f.err, f.meta.logs.join("\n")));
     creator
 }
 
@@ -847,101 +768,24 @@ fn a_live_binding_cannot_be_closed() {
 fn init_rejects_bad_preimage_lengths() {
     init_err(
         |a| {
-            a.preimage_len = 0;
-            a.preimage_chunk = vec![];
+            a.source_preimage = vec![];
+            a.source_id = keccak(&[]);
         },
         E::BadPreimageLength,
     );
-    init_err(|a| a.preimage_len = 2049, E::BadPreimageLength);
-    init_err(
-        |a| a.preimage_len = a.preimage_chunk.len() as u16 - 1,
-        E::BadPreimageLength,
-    );
-}
-
-#[test]
-fn append_preimage_rules() {
+    // Over the 2048-byte cap: only a v1 transaction can carry it.
     let mut env = Env::new();
     let creator = env.funded(10);
     let now = env.now();
-    let id = 24;
-    let pre = ecb_preimage();
-    let mut args = ecb_binding_args(id, now, int256(10_000));
-    args.preimage_chunk = pre[..100].to_vec();
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
-
-    let stranger = env.funded(1);
-    expect_anchor_err(
-        env.send(
-            &[ix_append_preimage(
-                &stranger.pubkey(),
-                id,
-                pre[100..200].to_vec(),
-            )],
-            &[&stranger],
-        ),
-        AnchorError::ConstraintHasOne,
-    );
-    expect_resolver_err(
-        env.send(
-            &[ix_append_preimage(&creator.pubkey(), id, vec![])],
-            &[&creator],
-        ),
-        E::BadPreimageLength,
-    );
-    let mut too_long = pre[100..].to_vec();
-    too_long.push(b' ');
-    expect_resolver_err(
-        env.send(
-            &[ix_append_preimage(&creator.pubkey(), id, too_long)],
-            &[&creator],
-        ),
-        E::BadPreimageLength,
-    );
-
-    // A wrong byte only shows on the last chunk; the binding stays Writing and can be closed.
-    let mut wrong = pre[100..].to_vec();
-    wrong[0] ^= 1;
-    expect_resolver_err(
-        env.send(
-            &[ix_append_preimage(&creator.pubkey(), id, wrong)],
-            &[&creator],
-        ),
-        E::SourceIdMismatch,
-    );
-    env.ok(
-        &[ix_append_preimage(
-            &creator.pubkey(),
-            id,
-            pre[100..].to_vec(),
-        )],
+    let mut args = ecb_binding_args(9, now, int256(10_000));
+    args.source_preimage = vec![b'x'; 2049];
+    args.source_id = keccak(&args.source_preimage);
+    let (r, _) = env.send_v1(
+        &[ix_init_binding(&creator.pubkey(), 9, args)],
         &[&creator],
+        400_000,
     );
-    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Ready);
-    expect_resolver_err(
-        env.send(
-            &[ix_append_preimage(&creator.pubkey(), id, vec![b' '])],
-            &[&creator],
-        ),
-        E::BadBindingStatus,
-    );
-}
-
-#[test]
-fn a_writing_binding_can_be_closed() {
-    let mut env = Env::new();
-    let creator = env.funded(10);
-    let now = env.now();
-    let id = 25;
-    let mut args = ecb_binding_args(id, now, int256(10_000));
-    args.preimage_chunk.truncate(50);
-    env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
-    assert_eq!(
-        env.binding(&pdas(id).binding).status,
-        BindingStatus::Writing
-    );
-    env.ok(&[ix_close_binding(&creator.pubkey(), id)], &[&creator]);
-    assert!(env.account(&pdas(id).binding).is_none());
+    expect_resolver_err(r, E::BadPreimageLength);
 }
 
 #[test]
@@ -1196,7 +1040,7 @@ fn compute_budgets() {
 
 // ---------- v1 transactions (SIMD-0385, live on devnet and mainnet) ----------
 
-/// The HL candle binding with the whole 854-byte preimage in `init_binding` (no append).
+/// The HL candle binding with its whole 854-byte preimage (too large for a legacy transaction).
 fn hl_one_shot_args(env: &mut Env, id: u64) -> InitBindingArgs {
     let hl = hl_rounds();
     let end_ts = hl.candle_start_secs + 60;
@@ -1205,8 +1049,7 @@ fn hl_one_shot_args(env: &mut Env, id: u64) -> InitBindingArgs {
         market_id: id,
         end_ts,
         source_id: keccak(&hl.canonical),
-        preimage_len: hl.canonical.len() as u16,
-        preimage_chunk: hl.canonical.clone(),
+        source_preimage: hl.canonical.clone(),
         value_kind: ValueKind::Int256,
         rule_op: RuleOp::Gt,
         rule_threshold: int256(725_000),
@@ -1295,8 +1138,7 @@ fn the_largest_binding_and_create_fit_one_v1_transaction() {
     let mut args = hl_one_shot_args(&mut env, id);
     let pre = vec![b'x'; 2048];
     args.source_id = keccak(&pre);
-    args.preimage_len = 2048;
-    args.preimage_chunk = pre;
+    args.source_preimage = pre;
     args.void_values = vec![[0xff; 32]; 4];
     let creator = Keypair::new();
     let mint = env.collateral_mint;

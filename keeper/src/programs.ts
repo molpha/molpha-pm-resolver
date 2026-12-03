@@ -42,12 +42,12 @@ export const registryPda = (version: number) => pda(MOLPHA_PROGRAM_ID, Buffer.fr
 
 export type ValueKind = "int256" | "uint256" | "word";
 export type RuleOp = "gt" | "gte" | "lt" | "lte" | "eq";
-export type BindingStatus = "writing" | "ready" | "live";
+export type BindingStatus = "ready" | "live";
 
 /** Byte offsets of `Binding` fixed fields (`state.rs`), for `getProgramAccounts` filters. */
 export const BINDING_SOURCE_ID_OFFSET = 72;
 export const BINDING_STATUS_OFFSET = 203;
-export const BINDING_STATUS_LIVE = 2;
+export const BINDING_STATUS_LIVE = 1; // BindingStatus: Ready = 0, Live = 1
 
 export interface BindingView {
   address: web3.PublicKey;

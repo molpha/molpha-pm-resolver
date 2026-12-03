@@ -44,7 +44,6 @@ test("Binding field offsets used by the getProgramAccounts filters", async () =>
     status: { Live: {} },
     bump: 255,
     auth_bump: 254,
-    preimage_len: preimage.length,
     void_values: [Array.from(int256("-1"))],
     source_preimage: preimage,
   });

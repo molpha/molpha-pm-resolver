@@ -8,62 +8,6 @@
   },
   "instructions": [
     {
-      "name": "append_preimage",
-      "docs": [
-        "Creator: append the next chunk of the source preimage."
-      ],
-      "discriminator": [
-        194,
-        226,
-        73,
-        249,
-        154,
-        155,
-        6,
-        225
-      ],
-      "accounts": [
-        {
-          "name": "creator",
-          "signer": true,
-          "relations": [
-            "binding"
-          ]
-        },
-        {
-          "name": "binding",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  98,
-                  105,
-                  110,
-                  100,
-                  105,
-                  110,
-                  103
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "binding.market",
-                "account": "Binding"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "chunk",
-          "type": "bytes"
-        }
-      ]
-    },
-    {
       "name": "claim_creator_fees",
       "docs": [
         "Anyone: move the creator fees the auth PDA collected to the creator's token account."
@@ -485,8 +429,8 @@
     {
       "name": "init_binding",
       "docs": [
-        "Creator: bind a future pm-AMM market id to a Molpha source and a rule. The source preimage",
-        "can be sent in chunks (`append_preimage`) when it does not fit one transaction."
+        "Creator: bind a future pm-AMM market id to a Molpha source (its whole preimage) and a rule.",
+        "Send it with `create_market` in one v1 transaction so both land together."
       ],
       "discriminator": [
         35,
@@ -1043,10 +987,6 @@
             "type": "u8"
           },
           {
-            "name": "preimage_len",
-            "type": "u16"
-          },
-          {
             "name": "void_values",
             "docs": [
               "Signed values that are policy fallbacks, never results."
@@ -1075,9 +1015,6 @@
       "type": {
         "kind": "enum",
         "variants": [
-          {
-            "name": "Writing"
-          },
           {
             "name": "Ready"
           },
@@ -1194,14 +1131,10 @@
             }
           },
           {
-            "name": "preimage_len",
+            "name": "source_preimage",
             "docs": [
-              "Total preimage length; the first `preimage_chunk.len()` bytes are sent here."
+              "The whole canonical source; `keccak256(source_preimage)` must equal `source_id`."
             ],
-            "type": "u16"
-          },
-          {
-            "name": "preimage_chunk",
             "type": "bytes"
           },
           {

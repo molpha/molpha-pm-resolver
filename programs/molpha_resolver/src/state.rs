@@ -28,9 +28,7 @@ pub enum OutcomeSide {
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingStatus {
-    /// Preimage still arriving.
-    Writing,
-    /// Preimage complete and checked; market not created yet.
+    /// Preimage stored and checked; market not created yet.
     Ready,
     /// pm-AMM market created with the auth PDA as authority.
     Live,
@@ -59,7 +57,6 @@ pub struct Binding {
     pub status: BindingStatus,
     pub bump: u8,
     pub auth_bump: u8,
-    pub preimage_len: u16,
     /// Signed values that are policy fallbacks, never results.
     #[max_len(0)]
     pub void_values: Vec<[u8; 32]>,
@@ -76,8 +73,8 @@ impl Binding {
 
     /// Exact account size: `INIT_SPACE` counts both vectors empty (`max_len(0)`, length prefixes
     /// only), so only their contents are added. Accounts are never resized.
-    pub fn space(preimage_len: u16, void_values: usize) -> usize {
-        8 + Self::INIT_SPACE + 32 * void_values + preimage_len as usize
+    pub fn space(preimage_len: usize, void_values: usize) -> usize {
+        8 + Self::INIT_SPACE + 32 * void_values + preimage_len
     }
 }
 
@@ -102,7 +99,6 @@ mod tests {
             status: BindingStatus::Live,
             bump: 255,
             auth_bump: 254,
-            preimage_len: preimage.len() as u16,
             void_values: vec![[9; 32]; voids],
             source_preimage: preimage,
         }
@@ -117,7 +113,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 data.len(),
-                Binding::space(len as u16, voids),
+                Binding::space(len, voids),
                 "len {len}, voids {voids}"
             );
         }
