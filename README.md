@@ -14,7 +14,7 @@ corrections in the implementation plan).
 
 | Instruction | Signer | Does |
 | --- | --- | --- |
-| `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, preimage (≤ 2 KiB, chunked), rule, `min_signatures`, `observe_after`, optional fallback, `void_values` |
+| `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, preimage (≤ 2 KiB, chunked), rule, `min_signatures` (≥ 2), `observe_after`, a required fallback key with `fallback_after ≥ observe_after + 1 day`, `void_values` |
 | `append_preimage` | creator | Next preimage chunk; the last one checks `keccak256(preimage) == source_id` |
 | `close_binding` | creator | Returns the rent of a binding whose market was never created (status `Writing` or `Ready`) |
 | `create_market` | creator | Funds the auth PDA, CPIs `initialize_market` with it signing, sweeps it to 0, creates its fee ATA |
@@ -31,8 +31,10 @@ corrections in the implementation plan).
 - **`void_values` and `value_kind` are the creator's.** The program cannot parse the preimage, so
   it trusts that every fallback word is listed and that the kind matches `output.type`. The keeper
   warns when they do not (`bindingWarnings`); the app should derive both from the source.
-- **No fallback resolver means no way out.** pm-AMM standalone markets have no void: if the source
-  stops answering and there is no fallback key, only `redeem_pair` holders get out.
+- **The fallback key is trusted.** Every binding has one (required on-chain, since pm-AMM standalone
+  markets have no void and a dead source would otherwise lock funds). After `fallback_after` it can
+  resolve either side while the market is unresolved. The oracle path stays open throughout, so a
+  keeper that resolves before `fallback_after` always settles from data.
 - **Squatting.** The market id is public after `init_binding`; anyone can create that pm-AMM market
   first. `create_market` then fails and `close_binding` returns the rent. Send `init_binding` and
   `create_market` in one transaction when the preimage fits, and use random ids.

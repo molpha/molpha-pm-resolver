@@ -14,7 +14,9 @@ pub enum ResolverError {
     TooManyVoidValues,
     #[msg("only EQ is allowed for word values")]
     RuleNotAllowedForKind,
-    #[msg("fallback_after too early, or fallback key invalid")]
+    #[msg(
+        "a fallback resolver is required, with fallback_after at least 1 day after observe_after"
+    )]
     BadFallback,
     #[msg("the pm-AMM market already exists")]
     MarketExists,

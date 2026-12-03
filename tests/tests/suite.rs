@@ -204,7 +204,10 @@ fn rejects_below_min_signatures() {
 
 #[test]
 fn rejects_round_before_observe_after() {
-    let mut l = live_market(|a| a.observe_after = a.end_ts + 2000);
+    let mut l = live_market(|a| {
+        a.observe_after = a.end_ts + 2000;
+        a.fallback_after = a.observe_after + 86_400;
+    });
     let c = l.env.funded(1);
     let ix = resolve_ix(&l, &c, l.att.clone());
     expect_resolver_err(l.env.send(&[ix], &[&c]), E::ObservedTooEarly);
@@ -306,7 +309,7 @@ fn fallback_only_after_its_window_and_only_by_its_key() {
     let fb = Keypair::new();
     let fb_key = fb.pubkey();
     let mut l = live_market(|a| {
-        a.fallback_resolver = Some(fb_key);
+        a.fallback_resolver = fb_key;
         a.fallback_after = a.observe_after + 86_400;
     });
     l.env.svm.airdrop(&fb_key, SOL).unwrap();
@@ -335,7 +338,7 @@ fn fallback_only_after_its_window_and_only_by_its_key() {
 }
 
 #[test]
-fn no_fallback_key_means_no_fallback() {
+fn only_the_fallback_key_can_fallback_even_much_later() {
     let mut l = live_market(|_| {});
     l.env.set_time(round_secs(&l.att) + 30 * 86_400);
     let k = l.env.funded(1);
@@ -365,7 +368,7 @@ fn init_rejects_bad_rules() {
     init_err(|a| a.min_signatures = 1, E::MinSignaturesTooLow);
     init_err(
         |a| {
-            a.fallback_resolver = Some(Pubkey::default());
+            a.fallback_resolver = Pubkey::default();
             a.fallback_after = a.observe_after + 86_400;
         },
         E::BadFallback,
@@ -380,7 +383,7 @@ fn init_rejects_bad_rules() {
     );
     init_err(
         |a| {
-            a.fallback_resolver = Some(Keypair::new().pubkey());
+            a.fallback_resolver = Keypair::new().pubkey();
             a.fallback_after = a.observe_after + 10;
         },
         E::BadFallback,
@@ -619,8 +622,8 @@ fn hl_market(env: &mut Env, id: u64, threshold: i128) -> Keypair {
         rule_threshold: int256(threshold),
         min_signatures: 3,
         observe_after: end_ts + 60,
-        fallback_resolver: None,
-        fallback_after: 0,
+        fallback_resolver: FALLBACK_KEY,
+        fallback_after: end_ts + 60 + 86_400,
         void_values: vec![],
     };
     env.ok(&[ix_init_binding(&creator.pubkey(), id, args)], &[&creator]);
@@ -1018,7 +1021,7 @@ fn fallback_cannot_overturn_an_oracle_resolution() {
     let fb = Keypair::new();
     let fb_key = fb.pubkey();
     let mut l = live_market(|a| {
-        a.fallback_resolver = Some(fb_key);
+        a.fallback_resolver = fb_key;
         a.fallback_after = a.observe_after + 86_400;
     });
     let c = l.env.funded(1);

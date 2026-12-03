@@ -31,6 +31,9 @@ use molpha_resolver::{
 use molpha_verifier::{Attestation, CoalitionKey};
 
 pub const SOL: u64 = 1_000_000_000;
+/// Default fallback key of test bindings (required on-chain); tests that use it set their own.
+pub const FALLBACK_KEY: Pubkey =
+    Pubkey::from_str_const("FaLLback11111111111111111111111111111111111");
 pub const TOKEN_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 pub const ATA_PROGRAM_ID: Pubkey =
@@ -656,8 +659,8 @@ pub fn ecb_binding_args(market_id: u64, now: i64, threshold: [u8; 32]) -> InitBi
         rule_threshold: threshold,
         min_signatures: 3,
         observe_after: end_ts + 60,
-        fallback_resolver: None,
-        fallback_after: 0,
+        fallback_resolver: FALLBACK_KEY,
+        fallback_after: end_ts + 60 + 86_400,
         void_values: vec![],
     }
 }

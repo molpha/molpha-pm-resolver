@@ -53,7 +53,7 @@ pub struct Binding {
     pub min_signatures: u8,
     /// Earliest round time (unix seconds) accepted.
     pub observe_after: i64,
-    /// `Pubkey::default()` = no fallback.
+    /// May resolve either side once `fallback_after` passes, while the market is unresolved.
     pub fallback_resolver: Pubkey,
     pub fallback_after: i64,
     pub status: BindingStatus,
@@ -78,10 +78,6 @@ impl Binding {
     /// only), so only their contents are added. Accounts are never resized.
     pub fn space(preimage_len: u16, void_values: usize) -> usize {
         8 + Self::INIT_SPACE + 32 * void_values + preimage_len as usize
-    }
-
-    pub fn has_fallback(&self) -> bool {
-        self.fallback_resolver != Pubkey::default()
     }
 }
 

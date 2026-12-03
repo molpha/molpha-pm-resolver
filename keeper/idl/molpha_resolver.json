@@ -797,7 +797,7 @@
     {
       "code": 6006,
       "name": "BadFallback",
-      "msg": "fallback_after too early, or fallback key invalid"
+      "msg": "a fallback resolver is required, with fallback_after at least 1 day after observe_after"
     },
     {
       "code": 6007,
@@ -1018,7 +1018,7 @@
           {
             "name": "fallback_resolver",
             "docs": [
-              "`Pubkey::default()` = no fallback."
+              "May resolve either side once `fallback_after` passes, while the market is unresolved."
             ],
             "type": "pubkey"
           },
@@ -1239,14 +1239,16 @@
           },
           {
             "name": "fallback_resolver",
-            "type": {
-              "option": "pubkey"
-            }
+            "docs": [
+              "Required: pm-AMM standalone markets have no void, so a market whose source stops answering",
+              "would otherwise lock its funds for good."
+            ],
+            "type": "pubkey"
           },
           {
             "name": "fallback_after",
             "docs": [
-              "Ignored without a fallback resolver."
+              "At least `MIN_FALLBACK_DELAY_SECS` after `observe_after`."
             ],
             "type": "i64"
           },

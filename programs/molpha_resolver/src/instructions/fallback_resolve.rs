@@ -18,8 +18,7 @@ pub struct FallbackResolve<'info> {
         seeds = [BINDING_SEED, market.key().as_ref()],
         bump = binding.bump,
         constraint = binding.status == BindingStatus::Live @ ResolverError::BadBindingStatus,
-        constraint = binding.has_fallback()
-            && binding.fallback_resolver == resolver.key() @ ResolverError::NotFallbackResolver,
+        constraint = binding.fallback_resolver == resolver.key() @ ResolverError::NotFallbackResolver,
     )]
     pub binding: Box<Account<'info, Binding>>,
 
