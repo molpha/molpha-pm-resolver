@@ -32,10 +32,21 @@ for pair in "keypair:$kp_id" "declare_id:$src_id" "Anchor.toml devnet:$toml_id" 
 done
 
 echo "Build"
-[[ -f "$PROGRAM_SO" ]] || die "no $PROGRAM_SO: run anchor build"
+[[ -f "$PROGRAM_SO" ]] || die "no $PROGRAM_SO: run anchor build --arch $SBPF_ARCH"
 newest_src="$(find "$ROOT/programs" "$ROOT/idls" "$ROOT/Cargo.lock" -type f -newer "$PROGRAM_SO" | head -1)"
 [[ -z "$newest_src" ]] && ok "molpha_resolver.so ($(file_size "$PROGRAM_SO") bytes) is newer than every source" \
-  || fail "source changed after the last build ($newest_src): run anchor build"
+  || fail "source changed after the last build ($newest_src): run anchor build --arch $SBPF_ARCH"
+sbpf="$(sbpf_version "$PROGRAM_SO")"
+gate="$(sbpf_feature "$sbpf")"
+if [[ "v$sbpf" != "$SBPF_ARCH" ]]; then
+  fail "molpha_resolver.so is sBPF v$sbpf, expected $SBPF_ARCH: run anchor build --arch $SBPF_ARCH (Anchor defaults to v3)"
+elif [[ "$gate" == "unknown" ]]; then
+  fail "molpha_resolver.so has an unknown sBPF version ($sbpf)"
+elif [[ -n "$gate" ]] && ! solana feature status "$gate" --url "$RPC_URL" 2>/dev/null | grep -q "active since"; then
+  fail "sBPF v$sbpf is not enabled on this cluster (feature $gate)"
+else
+  ok "molpha_resolver.so is sBPF v$sbpf, enabled on this cluster"
+fi
 cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/keeper/idl/molpha_resolver.json" \
   && ok "keeper/idl matches target/idl" || fail "keeper/idl/molpha_resolver.json differs from target/idl: copy it"
 if [[ $WITH_TESTS == 1 ]]; then
