@@ -6,12 +6,13 @@ use crate::{
     state::{Binding, BindingStatus},
 };
 
-/// Creator: close a binding whose market was never created and return its rent.
+/// Creator: close a binding whose market was never created (`Ready`) and return its rent.
 ///
-/// A binding can be stranded: the market id is public once `init_binding` lands, so anyone can
-/// call pm-AMM `initialize_market` for that id with their own authority first, and `create_market`
-/// then fails for good. A `Live` binding is the market's public record (source, rule, auth bump for
-/// fee claims) and is never closed.
+/// Sent together with `create_market` in one v1 transaction, a binding never lingers. A client that
+/// sends `init_binding` alone makes the market id public before the market exists: anyone can then
+/// call pm-AMM `initialize_market` for that id with their own authority, and `create_market` fails
+/// for good. A `Live` binding is the market's public record (source, rule, auth bump for fee claims)
+/// and is never closed.
 #[derive(Accounts)]
 pub struct CloseBinding<'info> {
     #[account(mut)]

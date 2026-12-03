@@ -37,7 +37,6 @@ status byte at offset 203):
   an unset limit means 0). Sign with the wallet, send base64-encoded.
 - `bindingFieldsFromSource(src)`: `value_kind` from `output.type`, `void_values` from the source's
   fallback words. Never ask the creator for these.
-- `legacyCreatePlan(...)`: the same as separate legacy transactions, for wallets without v1.
 
 ## Spending limits
 

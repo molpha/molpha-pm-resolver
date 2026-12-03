@@ -6,7 +6,7 @@ import { bytesToHex, defineSource, encodeInt256Decimal, sx } from "@molpha/sdk";
 import { resolverProgram } from "./client.js";
 import { fixturePath } from "./fixtures.js";
 import { GOLDEN_CREATOR, goldenCreate, goldenSpec } from "./golden.js";
-import { bindingFieldsFromSource, createMarketV1Message, legacyCreatePlan, V1_MAX_TRANSACTION_SIZE } from "./market.js";
+import { bindingFieldsFromSource, createMarketV1Message, initBindingInstruction, V1_MAX_TRANSACTION_SIZE } from "./market.js";
 
 const program = resolverProgram(new web3.Connection("http://127.0.0.1:8899"), null);
 const blockhash = { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
@@ -49,12 +49,9 @@ test("client-side checks mirror the program", async () => {
   await assert.rejects(createMarketV1Message(program, GOLDEN_CREATOR, { ...spec, ruleOp: "gt", source: { ...spec.source, doc: { ...spec.source.doc, output: { type: "bool", decimals: null } } } as any }, blockhash), /word value only takes EQ/);
 });
 
-test("legacy fallback: init + appends + create, each under 1232 bytes", async () => {
-  const plan = await legacyCreatePlan(program, GOLDEN_CREATOR, goldenSpec());
-  assert.equal(plan.length, 3, "854 B source: init (500) + one append (354) + create");
-  for (const ixs of plan) {
-    const tx = new web3.Transaction({ feePayer: GOLDEN_CREATOR, recentBlockhash: blockhash.blockhash }).add(...ixs);
-    const size = 1 + 64 + tx.serializeMessage().length;
-    assert.ok(size <= 1232, `legacy transaction is ${size} B`);
-  }
+test("the HL source needs v1: init_binding alone is over the legacy limit", async () => {
+  const ix = await initBindingInstruction(program, GOLDEN_CREATOR, goldenSpec());
+  const tx = new web3.Transaction({ feePayer: GOLDEN_CREATOR, recentBlockhash: blockhash.blockhash }).add(ix);
+  const size = 1 + 64 + tx.serializeMessage().length;
+  assert.ok(size > 1232, `legacy init_binding is ${size} B`);
 });

@@ -28,15 +28,10 @@ use state::OutcomeSide;
 pub mod molpha_resolver {
     use super::*;
 
-    /// Creator: bind a future pm-AMM market id to a Molpha source and a rule. The source preimage
-    /// can be sent in chunks (`append_preimage`) when it does not fit one transaction.
+    /// Creator: bind a future pm-AMM market id to a Molpha source (its whole preimage) and a rule.
+    /// Send it with `create_market` in one v1 transaction so both land together.
     pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<()> {
         instructions::init_binding(ctx, args)
-    }
-
-    /// Creator: append the next chunk of the source preimage.
-    pub fn append_preimage(ctx: Context<AppendPreimage>, chunk: Vec<u8>) -> Result<()> {
-        instructions::append_preimage(ctx, chunk)
     }
 
     /// Creator: close a binding whose market was never created; its rent goes back to the creator.
