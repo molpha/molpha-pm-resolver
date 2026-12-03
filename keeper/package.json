@@ -9,7 +9,8 @@
     "keeper": "tsx src/cli.ts",
     "golden": "tsx src/golden.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/*.test.ts"
+    "test": "node --import tsx --test src/*.test.ts",
+    "create-market": "tsx src/create-market.ts"
   },
   "engines": {
     "node": ">=20.19.0"

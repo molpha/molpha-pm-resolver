@@ -1177,3 +1177,32 @@ fn keeper_built_v1_create_matches_and_runs() {
     r.unwrap_or_else(|f| panic!("{:?}\n{}", f.err, f.meta.logs.join("\n")));
     assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Live);
 }
+
+#[test]
+fn create_and_seed_liquidity_in_one_v1_transaction() {
+    // What `pnpm create-market --liquidity` sends: init_binding + create_market + pm-AMM
+    // deposit_liquidity, so the market is tradable as soon as it exists.
+    let mut env = Env::new();
+    let id = 44;
+    let args = hl_one_shot_args(&mut env, id);
+    let creator = env.funded(10);
+    let mint = env.collateral_mint;
+    let user = ata(&creator.pubkey(), &mint);
+    env.put_token_account(user, &creator.pubkey(), &mint, 500_000_000);
+    let ixs = [
+        ix_init_binding(&creator.pubkey(), id, args),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+        ix_pm_deposit(&creator.pubkey(), id, &mint, &user, 100_000_000),
+    ];
+    // 800k = CREATE_WITH_LIQUIDITY_CU_LIMIT in keeper/src/market.ts.
+    let (r, size) = env.send_v1(&ixs, &[&creator], 800_000);
+    let meta = r.unwrap_or_else(|f| panic!("{:?}\n{}", f.err, f.meta.logs.join("\n")));
+    println!(
+        "create + 100 USDC liquidity: {size} bytes, {} CU",
+        meta.compute_units_consumed
+    );
+    assert!(size <= 4096);
+    assert_eq!(env.token_amount(&pdas(id).vault), 100_000_000);
+    assert_eq!(env.token_amount(&user), 400_000_000);
+    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Live);
+}

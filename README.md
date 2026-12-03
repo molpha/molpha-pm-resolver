@@ -61,6 +61,13 @@ preimage, 4 void values), 171k CU. `keeper/src/market.ts` builds it with `@solan
   ≥ 1.5.0); otherwise it asks for a v1 wallet (Backpack). Trading, liquidity and the keeper's
   `resolve` (609 bytes) stay legacy-sized and work in any wallet.
 
+## Deploying
+
+See [docs/deploy-devnet.md](docs/deploy-devnet.md). In short:
+- `scripts/deploy/preflight.sh` checks everything read-only;
+- `scripts/deploy/deploy.sh --yes` deploys and `scripts/deploy/verify.sh` checks the on-chain bytes;
+- `pnpm create-market` (in `keeper/`) creates a Hyperliquid candle market in one v1 transaction.
+
 ## Build and test
 
 ```bash
