@@ -35,9 +35,24 @@ corrections in the implementation plan).
   markets have no void and a dead source would otherwise lock funds). After `fallback_after` it can
   resolve either side while the market is unresolved. The oracle path stays open throughout, so a
   keeper that resolves before `fallback_after` always settles from data.
-- **Squatting.** The market id is public after `init_binding`; anyone can create that pm-AMM market
-  first. `create_market` then fails and `close_binding` returns the rent. Send `init_binding` and
-  `create_market` in one transaction when the preimage fits, and use random ids.
+- **Squatting (legacy clients only).** Created in one v1 transaction (below), the binding and the
+  market land together, so there is nothing to squat. A legacy client sends `init_binding`, any
+  `append_preimage` and `create_market` separately; in between anyone can create that pm-AMM market
+  id first, `create_market` then fails, and `close_binding` returns the rent. Use random ids.
+
+## Creating a market: one v1 transaction
+
+v1 transactions (SIMD-0385, up to 4096 bytes and 64 accounts) are active on devnet and mainnet
+(feature `txv1aq4p…`). `init_binding` with the whole preimage plus `create_market` measure 1765
+bytes for the 854-byte Hyperliquid source and 3087 bytes at the program's limits (2048-byte
+preimage, 4 void values), 171k CU. `keeper/src/market.ts` builds it with `@solana/kit`
+(`createMarketV1Message`) and derives `value_kind` and `void_values` from the source.
+
+- In v1 an **unset compute-unit or loaded-data limit means 0**: set both in the message config
+  (`CREATE_CU_LIMIT` 400k, loaded data 64 MiB). There are no ComputeBudget instructions.
+- Send a v1 transaction over 1232 bytes with `encoding: "base64"`.
+- `append_preimage` stays for legacy-only clients (`legacyCreatePlan`: init with 500 bytes, appends
+  of up to 900, then create; each under 1232 bytes).
 
 ## Build and test
 
