@@ -85,11 +85,21 @@ test("a quote falls back to the estimate when the swap cannot be simulated", asy
 });
 
 test("redeem: winnings after resolution, pairs before it, nothing otherwise", async () => {
-  const conn = fakeConnection({ getLatestBlockhash: blockhash });
+  const conn = fakeConnection({ getLatestBlockhash: blockhash, getMultipleAccountsInfo: async (keys: web3.PublicKey[]) => keys.map(() => ({})) });
   const won = await buildRedeem(conn, account({ resolved: true, winningSide: 2 } as Partial<MarketAccount>), owner, market, { yes: 3n, no: 7n });
   assert.deepEqual([won.action, won.amount], ["claim_winnings", 7n]);
   const pairs = await buildRedeem(conn, account(), owner, market, { yes: 3n, no: 7n });
   assert.deepEqual([pairs.action, pairs.amount], ["redeem_pairs", 3n]);
   await assert.rejects(buildRedeem(conn, account({ resolved: true, winningSide: 1 } as Partial<MarketAccount>), owner, market, { yes: 0n, no: 7n }), /no winning shares/);
   assert.ok(ata(PROTOCOL_DAO, mint));
+});
+
+test("a claim recreates a share account the buy closed (claim_winnings closes both itself)", async () => {
+  // The YES account exists; the NO account was closed after a YES buy.
+  const conn = fakeConnection({ getLatestBlockhash: blockhash, getMultipleAccountsInfo: async (keys: web3.PublicKey[]) => keys.map((_, i) => (i === 0 ? {} : null)) });
+  const tx = await buildRedeem(conn, account({ resolved: true, winningSide: 1 } as Partial<MarketAccount>), owner, market, { yes: 5n, no: 0n });
+  const ATA = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+  const CB = "ComputeBudget111111111111111111111111111111";
+  // compute budget, collateral account, NO account, claim.
+  assert.deepEqual(programs(tx.messageBytes), [CB, ATA, ATA, PM_AMM_PROGRAM_ID.toBase58()]);
 });

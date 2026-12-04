@@ -18,8 +18,11 @@ import { compileV0, type UnsignedTransaction } from "./tx.js";
 
 export type Side = "yes" | "no";
 export type TradeMode = "buy" | "sell";
-/** pm-AMM's swap and its ATA set-up measured well under this; the app uses the same ceiling. */
-export const TRADE_CU_LIMIT = 400_000;
+/**
+ * pm-AMM's swap math is heavy (a fresh devnet market's swap ran out of 400k after the account set-up), so
+ * trades and redeems ask for the per-transaction maximum, as the pm-AMM app does. Only units used are charged.
+ */
+export const TRADE_CU_LIMIT = 1_400_000;
 
 export interface TradeParams {
   owner: web3.PublicKey;
@@ -159,7 +162,15 @@ export async function buildRedeem(
 ): Promise<UnsignedTransaction & RedeemPlan> {
   const client = pmAmmClient(connection, m.collateralMint);
   const userCollateral = getAssociatedTokenAddressSync(m.collateralMint, owner, true);
+  const userYes = getAssociatedTokenAddressSync(m.yesMint, owner, true);
+  const userNo = getAssociatedTokenAddressSync(m.noMint, owner, true);
   const pre = [createAssociatedTokenAccountIdempotentInstruction(owner, userCollateral, owner, m.collateralMint)];
+  // claim_winnings takes both share accounts, and a buy closes the side it left empty: recreate a
+  // missing one. claim_winnings closes both share accounts itself, returning the rent.
+  const [yesInfo, noInfo] = await connection.getMultipleAccountsInfo([userYes, userNo], "confirmed");
+  for (const [info, ata, mint] of [[yesInfo, userYes, m.yesMint], [noInfo, userNo, m.noMint]] as const) {
+    if (!info) pre.push(createAssociatedTokenAccountIdempotentInstruction(owner, ata, owner, mint));
+  }
   let plan: RedeemPlan;
   let ix: web3.TransactionInstruction;
   if (m.resolved) {
