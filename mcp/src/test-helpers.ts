@@ -56,16 +56,16 @@ async function protocolConfig(): Promise<Buffer> {
   });
 }
 
-/** A connection on "devnet" that answers what the tools read, and records what they send. */
-export async function fakeConnection(rec: Recorded, genesis = DEVNET_GENESIS): Promise<web3.Connection> {
+/** A connection on "devnet" that answers what the tools read (under `molphaProgram`), and records what they send. */
+export async function fakeConnection(rec: Recorded, genesis = DEVNET_GENESIS, molphaProgram = new web3.PublicKey(MOLPHA_IDL.address)): Promise<web3.Connection> {
   const connection = new web3.Connection("http://rpc.test", "confirmed");
   const mint = Buffer.alloc(82);
   mint[44] = 6;
   const config = await protocolConfig();
-  const configKey = protocolConfigPda(new web3.PublicKey(MOLPHA_IDL.address));
+  const configKey = protocolConfigPda(molphaProgram);
   // Registry v5 as devnet held it (2026-12-02), shared with the Rust suite and the package tests.
   const registry = JSON.parse(readFileSync(new URL("../../fixtures/molpha_registry_v5.json", import.meta.url), "utf8")) as { account: { data: [string, string] } };
-  const registryKey = registryPda(5);
+  const registryKey = registryPda(5, molphaProgram);
   const info = (data: Buffer) => ({ data, owner: web3.SystemProgram.programId, lamports: 1, executable: false });
   Object.assign(connection, {
     getGenesisHash: async () => genesis,
@@ -115,7 +115,7 @@ export async function harness(env: Record<string, string> = {}, opts: { genesis?
   const rec: Recorded = { sent: [], rpc: [], gateway: [] };
   const config = loadConfig({ SOLANA_RPC: "http://rpc.test", GATEWAY_ENDPOINTS: "http://gateway.test", ...env });
   const ctx = createContext(config);
-  ctx.connection = await fakeConnection(rec, opts.genesis);
+  ctx.connection = await fakeConnection(rec, opts.genesis, config.molphaProgram);
   ctx.now = () => opts.now ?? NOW;
   ctx.sdk = {
     solana: { getRegistrySelectionConfig: async () => ({ registryVersion: 5, redundancyBuffer: 1 }) },

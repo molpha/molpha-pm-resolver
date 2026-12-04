@@ -39,8 +39,12 @@ const u32le = (v: number) => {
 export const marketPda = (marketId: bigint) => pda(PM_AMM_PROGRAM_ID, Buffer.from("market"), u64le(marketId));
 export const bindingPda = (resolver: web3.PublicKey, market: web3.PublicKey) => pda(resolver, Buffer.from("binding"), market.toBuffer());
 export const authPda = (resolver: web3.PublicKey, market: web3.PublicKey) => pda(resolver, Buffer.from("auth"), market.toBuffer());
-/** The canonical Registry snapshot of `version`; the resolver rejects any other account. */
-export const registryPda = (version: number) => pda(MOLPHA_PROGRAM_ID, Buffer.from("molpha_registry"), u32le(version));
+/**
+ * The canonical Registry snapshot of `version` under a Molpha program (default: the one in the vendored IDL);
+ * the resolver rejects any other account.
+ */
+export const registryPda = (version: number, molphaProgram: web3.PublicKey = MOLPHA_PROGRAM_ID) =>
+  pda(molphaProgram, Buffer.from("molpha_registry"), u32le(version));
 
 export type ValueKind = "int256" | "uint256" | "word";
 export type RuleOp = "gt" | "gte" | "lt" | "lte" | "eq";
