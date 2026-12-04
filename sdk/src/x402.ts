@@ -1,24 +1,52 @@
 /**
- * x402 v2 `exact` SVM rounds on `POST /v1/x402/execute`, copied from molpha-scenarios
- * (src/lib/x402.ts, itself ported from molpha/mcp) with the Molpha IDL taken from `keeper/idl`.
+ * x402 v2 `exact` SVM rounds on `POST /v1/x402/execute`, for the keeper and the resolver MCP server.
+ * Ported from molpha-scenarios (src/lib/x402.ts, itself ported from molpha/mcp).
  *
- * The 402 quote is untrusted: before anything is signed, the price, the treasury (payTo), the USDC
- * mint and the request memo are derived here from the program's ProtocolConfig and the registry, and
- * the quote must name exactly those. The facilitator pays the fee; the wallet only signs the transfer.
+ * The 402 quote is untrusted: before anything is signed, the price, the treasury (payTo), the USDC mint
+ * and the request memo are derived here from the program's ProtocolConfig and the registry, and the quote
+ * must name exactly those. The facilitator pays the fee; the payer only signs the transfer.
+ *
+ * The payer signs through a callback over the message bytes (raw ed25519), so this module never holds a
+ * key and works with any signer (`keypairMessageSigner` for a local keypair).
  */
 import { BorshAccountsCoder, web3, type Idl } from "@anchor-lang/core";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import type { ParsedSource } from "@molpha/sdk";
-import { MOLPHA_IDL } from "@molpha/pm-markets";
-import { getBase58Decoder } from "@solana/kit";
-import type { Client } from "./client.js";
+import { createKeyPairFromBytes, getBase58Decoder, signBytes } from "@solana/kit";
+import { isGatewayAttestation, type GatewayAttestation } from "./attestation.js";
 import { asRecord, decodeBase64Json, errorText, http, type HttpResult } from "./http.js";
+import { MOLPHA_IDL } from "./programs.js";
 
 const TOKEN_PROGRAM = new web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA_PROGRAM = new web3.PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const MEMO_PROGRAM = new web3.PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+const COMPUTE_BUDGET = new web3.PublicKey("ComputeBudget111111111111111111111111111111");
 const COMPUTE_UNIT_LIMIT = 40_000;
 const COMPUTE_UNIT_PRICE_MICROLAMPORTS = 1;
+
+/**
+ * What a round needs besides the payer. `sdk` is any `MolphaSDK` (only these two reads are used): the
+ * registry version and redundancy buffer, and the gateway's authority.
+ */
+export interface X402Context {
+  connection: web3.Connection;
+  gatewayUrl: string;
+  /** The Molpha program: ProtocolConfig (pricing, treasury), gateway PDA, request memo. */
+  programId: web3.PublicKey;
+  sdk: {
+    solana: { getRegistrySelectionConfig(): Promise<{ registryVersion: number; redundancyBuffer: number }> };
+    gateway: { fetchGatewayInfo(endpoint: string): Promise<{ gatewayAuthority: string }> };
+  };
+}
+
+/** Signs a transaction message as the payer: a raw 64-byte ed25519 signature over the bytes. */
+export type MessageSigner = (message: Uint8Array) => Promise<Uint8Array>;
+
+/** A `MessageSigner` for a local 64-byte secret key (web3.js `Keypair.secretKey`). */
+export async function keypairMessageSigner(secretKey: Uint8Array): Promise<MessageSigner> {
+  const pair = await createKeyPairFromBytes(secretKey);
+  return async (message) => new Uint8Array(await signBytes(pair.privateKey, message));
+}
 
 export interface X402Pricing {
   usdcMint: web3.PublicKey;
@@ -63,13 +91,14 @@ export const gatewayPdaOf = (authority: web3.PublicKey, programId: web3.PublicKe
   pda(programId, Buffer.from("molpha_gateway"), authority.toBuffer());
 
 /** CAIP-2 id of the RPC's cluster: `solana:` + the first 32 characters of its genesis hash. */
-export async function clusterNetwork(connection: web3.Connection): Promise<string> {
+export async function clusterNetwork(connection: Pick<web3.Connection, "getGenesisHash">): Promise<string> {
   return `solana:${(await connection.getGenesisHash()).slice(0, 32)}`;
 }
 
-export async function readPricing(c: Client): Promise<X402Pricing> {
-  const info = await c.connection.getAccountInfo(protocolConfigPda(c.programId));
-  if (!info) throw new Error("ProtocolConfig not found: is SOLANA_RPC_URL on the program's cluster?");
+/** The protocol's x402 pricing and minimum quorum, from ProtocolConfig. */
+export async function readX402Pricing(connection: web3.Connection, programId: web3.PublicKey): Promise<X402Pricing> {
+  const info = await connection.getAccountInfo(protocolConfigPda(programId));
+  if (!info) throw new Error("ProtocolConfig not found: is the RPC on the Molpha program's cluster?");
   const cfg = accounts().decode("ProtocolConfig", info.data) as {
     usdc_mint: web3.PublicKey;
     x402_round_base: { toString(): string };
@@ -95,11 +124,11 @@ export function requestMemo(programId: web3.PublicKey, gatewayPda: web3.PublicKe
 }
 
 /** Derives what the round must cost and the body to post, without asking the gateway. */
-export async function planRound(c: Client, source: ParsedSource, signaturesRequired: number): Promise<X402Plan> {
+export async function planX402Round(ctx: X402Context, source: ParsedSource, signaturesRequired: number): Promise<X402Plan> {
   const [registry, network, pricing] = await Promise.all([
-    c.sdk.solana.getRegistrySelectionConfig(),
-    clusterNetwork(c.connection),
-    readPricing(c),
+    ctx.sdk.solana.getRegistrySelectionConfig(),
+    clusterNetwork(ctx.connection),
+    readX402Pricing(ctx.connection, ctx.programId),
   ]);
   const priceAtomic = pricing.x402RoundBase + BigInt(signaturesRequired + registry.redundancyBuffer) * pricing.rewardPerSignature;
   return {
@@ -119,9 +148,12 @@ export async function planRound(c: Client, source: ParsedSource, signaturesRequi
   };
 }
 
-/** Posts without a payment and checks the 402 quote against the plan. Free: nothing is reserved. */
-export async function quote(c: Client, plan: X402Plan): Promise<X402Quote> {
-  const r = await http(c.cfg.gatewayUrl, "/v1/x402/execute", { body: plan.body });
+/**
+ * Posts without a payment and checks the 402 quote against the plan. Free: nothing is reserved. `payer` is
+ * only checked against the quote's fee payer (the facilitator must pay the fee, not the payer).
+ */
+export async function quoteX402Round(ctx: X402Context, plan: X402Plan, payer: web3.PublicKey): Promise<X402Quote> {
+  const r = await http(ctx.gatewayUrl, "/v1/x402/execute", { body: plan.body });
   if (r.status !== 402) throw new Error(`expected HTTP 402 with a quote, got ${r.status}: ${errorText(r)}`);
   const required = decodeBase64Json(r.headers.get("PAYMENT-REQUIRED")) ?? asRecord(r.body);
   if (!required || required.x402Version !== 2) throw new Error(`unsupported x402 quote: ${r.text.slice(0, 200)}`);
@@ -129,10 +161,10 @@ export async function quote(c: Client, plan: X402Plan): Promise<X402Quote> {
   const accepted = offers.find((o) => o.scheme === "exact" && o.network === plan.network);
   if (!accepted) throw new Error(`the quote offers no exact payment on ${plan.network}`);
 
-  const info = await c.sdk.gateway.fetchGatewayInfo(c.cfg.gatewayUrl);
-  const gatewayPda = gatewayPdaOf(new web3.PublicKey(info.gatewayAuthority), c.programId);
-  const treasury = protocolConfigPda(c.programId);
-  const memo = requestMemo(c.programId, gatewayPda, plan.source.id, plan.signaturesRequired, plan.registryVersion);
+  const info = await ctx.sdk.gateway.fetchGatewayInfo(ctx.gatewayUrl);
+  const gatewayPda = gatewayPdaOf(new web3.PublicKey(info.gatewayAuthority), ctx.programId);
+  const treasury = protocolConfigPda(ctx.programId);
+  const memo = requestMemo(ctx.programId, gatewayPda, plan.source.id, plan.signaturesRequired, plan.registryVersion);
   const extra = asRecord(accepted.extra) ?? {};
   const mismatches: string[] = [];
   if (accepted.payTo !== treasury.toBase58()) mismatches.push(`payTo ${String(accepted.payTo)} is not the treasury ${treasury.toBase58()}`);
@@ -140,7 +172,7 @@ export async function quote(c: Client, plan: X402Plan): Promise<X402Quote> {
   if (String(accepted.amount) !== plan.priceAtomic.toString()) mismatches.push(`amount ${String(accepted.amount)} is not the protocol price ${plan.priceAtomic}`);
   if (extra.memo !== memo) mismatches.push(`memo ${String(extra.memo)} is not this request's ${memo}`);
   const feePayer = new web3.PublicKey(String(extra.feePayer));
-  if (feePayer.equals(c.owner)) mismatches.push("the quote names the payer as fee payer");
+  if (feePayer.equals(payer)) mismatches.push("the quote names the payer as fee payer");
   if (mismatches.length > 0) throw new Error(`refusing the quote: ${mismatches.join("; ")}`);
   return { plan, http: r, required, accepted, feePayer, memo, gatewayPda, treasury };
 }
@@ -151,19 +183,32 @@ export interface X402Paid {
   receipt: Record<string, unknown> | undefined;
   payerSignature: string;
   amountAtomic: bigint;
+  /** False only for a 400, 402 or 409 answer, which come before settlement; any other answer spent the payment. */
+  charged: boolean;
+  /** The gateway's error message, on any answer but 200. */
+  error?: string;
+  /** The signed round, on HTTP 200 with an attestation. */
+  attestation?: GatewayAttestation;
+  roundId?: string;
 }
 
 /**
- * Builds the transfer (compute limit, compute price, TransferChecked to the treasury, memo), signs it as
- * the payer and posts it. Spends USDC: the payment is spent once nodes are asked, even if the round
- * then fails; only a 400, 402 or 409 answer comes before settlement.
+ * Builds the transfer (compute limit, compute price, TransferChecked to the treasury, memo), has the payer
+ * sign it and posts it. Spends USDC: the payment is spent once nodes are asked, even if the round then
+ * fails; only a 400, 402 or 409 answer comes before settlement.
  */
-export async function pay(c: Client, q: X402Quote, maxAtomic: bigint): Promise<X402Paid> {
-  if (q.plan.priceAtomic > maxAtomic) throw new Error(`round price ${q.plan.priceAtomic} is above MAX_X402_ROUND_USDC (${maxAtomic} atomic)`);
+export async function payX402Round(
+  ctx: X402Context,
+  q: X402Quote,
+  payer: web3.PublicKey,
+  sign: MessageSigner,
+  maxAtomic: bigint,
+): Promise<X402Paid> {
+  if (q.plan.priceAtomic > maxAtomic) throw new Error(`round price ${q.plan.priceAtomic} is above the cap of ${maxAtomic} atomic USDC`);
   const mint = q.plan.pricing.usdcMint;
-  const payerAta = ata(c.owner, mint);
+  const payerAta = ata(payer, mint);
   const treasuryAta = ata(q.treasury, mint);
-  const [mintInfo, payerInfo] = await c.connection.getMultipleAccountsInfo([mint, payerAta]);
+  const [mintInfo, payerInfo] = await ctx.connection.getMultipleAccountsInfo([mint, payerAta]);
   if (!mintInfo || !payerInfo) throw new Error("the payer has no USDC account");
   const decimals = mintInfo.data[44]!;
   const balance = payerInfo.data.readBigUInt64LE(64);
@@ -179,26 +224,28 @@ export async function pay(c: Client, q: X402Quote, maxAtomic: bigint): Promise<X
   transfer.writeUInt8(12, 0); // TransferChecked
   transfer.writeBigUInt64LE(q.plan.priceAtomic, 1);
   transfer.writeUInt8(decimals, 9);
-  const computeBudget = new web3.PublicKey("ComputeBudget111111111111111111111111111111");
   const instructions = [
-    new web3.TransactionInstruction({ programId: computeBudget, keys: [], data: limit }),
-    new web3.TransactionInstruction({ programId: computeBudget, keys: [], data: price }),
+    new web3.TransactionInstruction({ programId: COMPUTE_BUDGET, keys: [], data: limit }),
+    new web3.TransactionInstruction({ programId: COMPUTE_BUDGET, keys: [], data: price }),
     new web3.TransactionInstruction({
       programId: TOKEN_PROGRAM,
       keys: [
         { pubkey: payerAta, isSigner: false, isWritable: true },
         { pubkey: mint, isSigner: false, isWritable: false },
         { pubkey: treasuryAta, isSigner: false, isWritable: true },
-        { pubkey: c.owner, isSigner: true, isWritable: false },
+        { pubkey: payer, isSigner: true, isWritable: false },
       ],
       data: transfer,
     }),
     new web3.TransactionInstruction({ programId: MEMO_PROGRAM, keys: [], data: Buffer.from(q.memo, "utf8") }),
   ];
-  const { blockhash } = await c.connection.getLatestBlockhash();
+  const { blockhash } = await ctx.connection.getLatestBlockhash();
   const message = new web3.TransactionMessage({ payerKey: q.feePayer, recentBlockhash: blockhash, instructions }).compileToV0Message();
   const tx = new web3.VersionedTransaction(message);
-  tx.sign([c.keypair]); // the payer's slot only; the facilitator signs as fee payer
+  // The payer's slot only; the facilitator signs as fee payer.
+  const signature = await sign(message.serialize());
+  if (signature.length !== 64) throw new Error("the payer's signer returned no 64-byte ed25519 signature");
+  tx.addSignature(payer, signature);
 
   const header = Buffer.from(
     JSON.stringify({
@@ -208,18 +255,23 @@ export async function pay(c: Client, q: X402Quote, maxAtomic: bigint): Promise<X
       payload: { transaction: Buffer.from(tx.serialize()).toString("base64") },
     }),
   ).toString("base64");
-  const post = () => http(c.cfg.gatewayUrl, "/v1/x402/execute", { body: q.plan.body, headers: { "PAYMENT-SIGNATURE": header }, timeoutMs: 60_000 });
+  const post = () => http(ctx.gatewayUrl, "/v1/x402/execute", { body: q.plan.body, headers: { "PAYMENT-SIGNATURE": header }, timeoutMs: 60_000 });
   let r = await post();
   if (r.status === 409) {
     // Nothing was reserved: this payer already has a round for the feed in this tick. One tick later.
     await new Promise((res) => setTimeout(res, 120));
     r = await post();
   }
-  const sig = tx.signatures[1];
+  const data = asRecord(asRecord(r.body)?.data) ?? {};
+  const attestation = r.status === 200 && isGatewayAttestation(data.attestation) ? data.attestation : undefined;
   return {
     http: r,
     receipt: decodeBase64Json(r.headers.get("PAYMENT-RESPONSE")),
-    payerSignature: sig ? getBase58Decoder().decode(sig) : "",
+    payerSignature: getBase58Decoder().decode(signature),
     amountAtomic: q.plan.priceAtomic,
+    charged: ![400, 402, 409].includes(r.status),
+    ...(r.status !== 200 ? { error: errorText(r) } : {}),
+    ...(attestation ? { attestation } : {}),
+    ...(attestation && typeof data.roundId === "string" ? { roundId: data.roundId } : {}),
   };
 }

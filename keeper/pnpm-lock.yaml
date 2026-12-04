@@ -178,9 +178,6 @@ importers:
       '@molpha/sdk':
         specifier: 0.3.0
         version: 0.3.0(@anchor-lang/core@1.2.1(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0))(bn.js@5.2.5)(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)
-      '@noble/hashes':
-        specifier: ^2.4.0
-        version: 2.4.0
       '@solana/kit':
         specifier: ^8.5.0
         version: 8.6.0(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)
