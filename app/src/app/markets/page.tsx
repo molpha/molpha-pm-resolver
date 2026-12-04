@@ -4,9 +4,7 @@ import { useState, useMemo } from "react";
 import { StatusBar } from "@/components/layout/status-bar";
 import { MarketTable, type FeedItem } from "@/components/market-table";
 import { MarketDetailPanel } from "@/components/market-detail-panel";
-import { VaultsSection } from "@/components/vaults-section";
-import { useMarkets } from "@/hooks/use-markets";
-import { useGroups } from "@/hooks/use-groups";
+import { useMarkets, type MarketData } from "@/hooks/use-markets";
 import { useUserPositions } from "@/hooks/use-user-positions";
 import { usePriceRecorder } from "@/hooks/use-price-recorder";
 import { usePriceHistories } from "@/hooks/use-price-histories";
@@ -19,7 +17,6 @@ type Sort = "tvl" | "expiry" | "newest";
 
 export default function Markets() {
   const { data: markets, isLoading, error } = useMarkets();
-  const { data: groups } = useGroups(markets);
   const { data: userPositions } = useUserPositions(markets);
   usePriceRecorder(markets);
   const priceHistories = usePriceHistories(markets);
@@ -27,95 +24,37 @@ export default function Markets() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("tvl");
 
-  /** Build the unified feed: standalone markets (drop legs) + group rows
-   *  (one per GroupMarket, collapsing N legs). */
+  /** The feed: resolver-bound markets, active ones first. */
   const feedItems: FeedItem[] = useMemo(() => {
     if (!markets) return [];
     const now = Math.floor(Date.now() / 1000);
+    let result = markets.filter((m) => !m.group);
 
-    // Standalone markets only — drop legs since they're represented by their
-    // parent group row below.
-    const standalone = markets
-      .filter((m) => !m.group)
-      .map((m): FeedItem => ({ kind: "market", market: m }));
+    if (filter === "active") result = result.filter((m) => !m.resolved && m.endTs > now);
+    else if (filter === "resolved") result = result.filter((m) => m.resolved);
+    else if (filter === "expiring")
+      result = result.filter((m) => !m.resolved && m.endTs - now > 0 && m.endTs - now < 86400);
+    else if (filter === "positions") result = result.filter((m) => userPositions?.has(m.publicKey) ?? false);
 
-    // Group rows
-    const groupRows = (groups ?? []).map((g): FeedItem => ({ kind: "group", group: g }));
-
-    let result: FeedItem[] = [...standalone, ...groupRows];
-
-    // Filters
-    if (filter === "active") {
-      result = result.filter((it) =>
-        it.kind === "market"
-          ? !it.market.resolved && it.market.endTs > now
-          : !it.group.resolved && it.group.endTs > now,
-      );
-    } else if (filter === "resolved") {
-      result = result.filter((it) =>
-        it.kind === "market" ? it.market.resolved : it.group.resolved,
-      );
-    } else if (filter === "expiring") {
-      result = result.filter((it) => {
-        if (it.kind === "market") {
-          return !it.market.resolved && it.market.endTs - now > 0 && it.market.endTs - now < 86400;
-        }
-        return !it.group.resolved && it.group.endTs - now > 0 && it.group.endTs - now < 86400;
-      });
-    } else if (filter === "positions") {
-      // User positions are keyed by standalone-market pubkey. For groups, we
-      // mark them as "my bet" if the user has a position in any attached leg.
-      result = result.filter((it) => {
-        if (it.kind === "market") return userPositions?.has(it.market.publicKey) ?? false;
-        return it.group.legs.some((l) => l && userPositions?.has(l.publicKey));
-      });
-    }
-
-    // Sort within active / inactive partitions so freshly-launched markets
-    // never get buried below resolved or expired ones, regardless of TVL.
-    const isItemActive = (it: FeedItem) =>
-      it.kind === "market"
-        ? !it.market.resolved && it.market.endTs > now
-        : !it.group.resolved && it.group.endTs > now;
-
-    const cmp = (a: FeedItem, b: FeedItem): number => {
-      if (sort === "tvl") {
-        const tvlA = a.kind === "market" ? itemTvl(a.market) : groupItemTvl(a.group);
-        const tvlB = b.kind === "market" ? itemTvl(b.market) : groupItemTvl(b.group);
-        return tvlB - tvlA;
-      }
-      if (sort === "expiry") {
-        const eA = a.kind === "market" ? a.market.endTs : a.group.endTs;
-        const eB = b.kind === "market" ? b.market.endTs : b.group.endTs;
-        return eA - eB;
-      }
-      // newest
-      const sA = a.kind === "market" ? a.market.startTs : a.group.startTs;
-      const sB = b.kind === "market" ? b.market.startTs : b.group.startTs;
-      return sB - sA;
+    const isActive = (m: MarketData) => !m.resolved && m.endTs > now;
+    const cmp = (a: MarketData, b: MarketData): number => {
+      if (sort === "tvl") return itemTvl(b) - itemTvl(a);
+      if (sort === "expiry") return a.endTs - b.endTs;
+      return b.startTs - a.startTs;
     };
-
-    const active = result.filter(isItemActive).sort(cmp);
-    const inactive = result.filter((it) => !isItemActive(it)).sort(cmp);
-    return [...active, ...inactive];
-  }, [markets, groups, filter, sort, userPositions]);
+    const active = result.filter(isActive).sort(cmp);
+    const inactive = result.filter((m) => !isActive(m)).sort(cmp);
+    return [...active, ...inactive].map((market): FeedItem => ({ kind: "market", market }));
+  }, [markets, filter, sort, userPositions]);
 
   const selectedMarket =
     selectedId === null ? null : (markets?.find((m) => m.publicKey === selectedId) ?? null);
   const positionCount = userPositions?.size ?? 0;
 
-  const standaloneCount = markets?.filter((m) => !m.group).length ?? 0;
-  const groupCount = groups?.length ?? 0;
-  const totalCount = standaloneCount + groupCount;
-
-  const activeCount =
-    (markets?.filter((m) => !m.group && !m.resolved && m.endTs > Math.floor(Date.now() / 1000))
-      .length ?? 0) +
-    (groups?.filter((g) => !g.resolved && g.endTs > Math.floor(Date.now() / 1000)).length ?? 0);
-
-  const resolvedCount =
-    (markets?.filter((m) => !m.group && m.resolved).length ?? 0) +
-    (groups?.filter((g) => g.resolved).length ?? 0);
+  const now = Math.floor(Date.now() / 1000);
+  const totalCount = markets?.length ?? 0;
+  const activeCount = markets?.filter((m) => !m.resolved && m.endTs > now).length ?? 0;
+  const resolvedCount = markets?.filter((m) => m.resolved).length ?? 0;
 
   const filters: { key: Filter; label: string; count?: number }[] = [
     { key: "all", label: "All", count: totalCount },
@@ -175,16 +114,6 @@ export default function Markets() {
                 ))}
               </div>
 
-              <Link href="/create-vault">
-                <button className="px-[10px] py-[4px] border border-line text-muted hover:text-text-hi rounded-sm font-mono text-[11px] tracking-[0.03em] font-medium cursor-pointer">
-                  + VAULT
-                </button>
-              </Link>
-              <Link href="/create-group">
-                <button className="px-[10px] py-[4px] border border-line text-muted hover:text-text-hi rounded-sm font-mono text-[11px] tracking-[0.03em] font-medium cursor-pointer">
-                  + GROUP
-                </button>
-              </Link>
               <Link href="/create">
                 <button className="px-[10px] py-[4px] bg-text-hi text-bg border border-text-hi rounded-sm font-mono text-[11px] tracking-[0.03em] font-medium cursor-pointer">
                   + NEW
@@ -192,9 +121,6 @@ export default function Markets() {
               </Link>
             </div>
           </div>
-
-          {/* Open vaults — binary + multi-outcome (hidden when none) */}
-          <VaultsSection />
 
           {/* Loading skeleton */}
           {isLoading && (
@@ -253,13 +179,4 @@ export default function Markets() {
 /** Pool value of a standalone market for the TVL sort. */
 function itemTvl(m: { lEff: number; price: number }): number {
   return m.lEff > 0 ? poolValue(m.price, m.lEff) : 0;
-}
-
-/** Sum of pool values across a group's attached legs. */
-function groupItemTvl(g: { legs: ({ lEff: number; price: number } | null)[] }): number {
-  let sum = 0;
-  for (const leg of g.legs) {
-    if (leg && leg.lEff > 0) sum += poolValue(leg.price, leg.lEff);
-  }
-  return sum;
 }

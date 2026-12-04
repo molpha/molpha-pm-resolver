@@ -59,6 +59,12 @@ export class LocalKeypairWalletAdapter extends BaseSignerWalletAdapter {
     this.emit("disconnect");
   }
 
+  /** Sign a v1 transaction's wire bytes (web3.js cannot represent v1). */
+  async signV1(wire: Uint8Array): Promise<Uint8Array> {
+    const { signWireWithSecret } = await import("@/lib/resolver/v1-signer");
+    return signWireWithSecret(wire, this._keypair.secretKey);
+  }
+
   async signTransaction<T extends Transaction | VersionedTransaction>(transaction: T): Promise<T> {
     if (transaction instanceof VersionedTransaction) {
       transaction.sign([this._keypair]);

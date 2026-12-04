@@ -1,0 +1,40 @@
+# Web app
+
+Next.js app for resolver markets on devnet: create a market bound to a Hyperliquid candle, trade it
+with pm-AMM's own screens, and see how it settled.
+
+It is a fork of the [pm-AMM reference app](https://github.com/sparkfun-labs/pm-amm/tree/main/app)
+(MIT, `LICENSE.pm-amm`) at `d5b407b`, on the published `@pm-amm/sdk` 0.2.0. Changes from upstream:
+- **Market list:** only markets with a live resolver `Binding` are listed.
+- **Create (`/create`):** builds `init_binding` + `create_market` + `deposit_liquidity` as one v1
+  transaction (`src/lib/resolver/`, a browser port of the keeper's builder).
+- **Market page:** a resolution panel shows the bound source, the rule, the timeline and, once
+  settled, the `Resolved` event (signed value, timestamp, signatures, submitter).
+- **Removed:** vault, group and admin pages; the Redis price history; and the server faucet. The
+  faucet button calls pm-AMM's hosted devnet faucet instead.
+
+## Wallets
+
+Creating a market needs a wallet that signs **v1** transactions through Wallet Standard
+(`solana:signTransaction` listing version 1): Backpack. Phantom and Solflare are refused with a
+message, and Ledger refuses v1 itself. Trading and liquidity are legacy transactions and work with
+any wallet.
+
+## Run
+
+```bash
+pnpm install
+pnpm dev            # http://localhost:3000, devnet
+pnpm test           # builder parity with fixtures/keeper_create_v1.json, wallet gate
+pnpm build
+```
+
+| Env | Default |
+|---|---|
+| `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` |
+| `NEXT_PUBLIC_RESOLVER_PROGRAM_ID` | from `src/lib/resolver/idl/molpha_resolver.json` |
+| `NEXT_PUBLIC_USDC_MINT` | pm-AMM devnet mUSDC |
+| `NEXT_PUBLIC_FAUCET_URL` | `https://pm-amm-devnet.vercel.app/api/faucet` |
+| `NEXT_PUBLIC_DEV_WALLET_SECRET` | unset. For local testing only: a throwaway keypair's JSON array, which auto-connects and signs, v1 included. It is shipped to the browser, so never use a real key. |
+
+Markets are settled by the keeper (`../keeper`), not by the app.

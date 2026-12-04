@@ -19,14 +19,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://pm-amm.xyz"),
-  title: "pm-amm — Prediction Markets on Solana",
+  title: "Molpha Resolver — pm-AMM markets settled by Molpha",
   description:
-    "Paradigm pm-AMM: the first production prediction market AMM with uniform LVR and continuous LP yield.",
+    "Prediction markets on pm-AMM whose outcome is a Molpha-signed data point, checked on chain by the resolver program.",
   openGraph: {
-    title: "pm-amm — Prediction Markets on Solana",
+    title: "Molpha Resolver — pm-AMM markets settled by Molpha",
     description:
-      "Paradigm pm-AMM: the first production prediction market AMM with uniform LVR and continuous LP yield.",
+      "Prediction markets on pm-AMM whose outcome is a Molpha-signed data point, checked on chain by the resolver program.",
     type: "website",
   },
   icons: { icon: "/favicon.ico" },

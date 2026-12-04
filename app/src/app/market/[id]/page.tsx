@@ -11,6 +11,7 @@ import { Figure } from "@/components/ui/figure";
 import { ProbabilityBar } from "@/components/ui/probability-bar";
 import { MetaRow } from "@/components/ui/meta-row";
 import { Badge } from "@/components/ui/badge";
+import { ResolutionPanel } from "@/components/resolution-panel";
 import { useMarkets } from "@/hooks/use-markets";
 import { usePriceRecorder } from "@/hooks/use-price-recorder";
 import { useUserTokens } from "@/hooks/use-user-tokens";
@@ -30,7 +31,7 @@ export default function MarketPage({ params }: { params: Promise<{ id: string }>
   // here via a shared deep-link don't contribute to the Redis price history
   // and the chart stays flat. Recorder is debounced + delta-gated internally.
   usePriceRecorder(markets);
-  const market = markets?.find((m) => m.marketId === Number(id));
+  const market = markets?.find((m) => m.marketId === id);
 
   const tok = useTokenInfo(market?.collateralMint);
   const decimals = tok.data?.decimals ?? 6;
@@ -103,6 +104,8 @@ export default function MarketPage({ params }: { params: Promise<{ id: string }>
                   </a>
                 </div>
 
+                <ResolutionPanel market={market} />
+
                 {isResolved ? (
                   /* ====== RESOLVED ====== */
                   <div className="space-y-[24px]">
@@ -161,7 +164,7 @@ export default function MarketPage({ params }: { params: Promise<{ id: string }>
                         })}
                       </p>
                       <p className="text-[11px] text-muted/60 font-mono mt-[4px]">
-                        Trading is closed. The market authority will resolve the outcome.
+                        Trading is closed. Any keeper can now submit the Molpha attestation for the candle.
                       </p>
                     </div>
 

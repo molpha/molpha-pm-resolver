@@ -1,108 +1,166 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useWallet } from "@solana/wallet-adapter-react";
+import Link from "next/link";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { bytesToHex } from "@molpha/sdk";
+import { toast } from "sonner";
 import { StatusBar } from "@/components/layout/status-bar";
 import { Button } from "@/components/ui/button";
-import { AmountInput } from "@/components/ui/amount-input";
 import { MetaRow } from "@/components/ui/meta-row";
-import { useClient } from "@/lib/pm-amm-client";
-import { TokenPicker } from "@/components/ui/token-picker";
-import { useTokenInfo } from "@/hooks/use-token-info";
-import { solscanTxUrl, USDC_MINT } from "@/lib/constants";
-import { formatAmount, expectedDailyLvr, poolValue, phi, phiInv } from "@pm-amm/sdk/math";
-import { PublicKey } from "@solana/web3.js";
-import { toast } from "sonner";
-import Link from "next/link";
+import { RPC_URL, USDC_MINT, solscanTxUrl } from "@/lib/constants";
+import {
+  MARKET_INTERVALS,
+  RULE_SYMBOL,
+  buildCreateTransaction,
+  buildSpec,
+  defaultName,
+  nextCandleStart,
+  randomMarketId,
+  sendWire,
+  simulateWire,
+  type CreateForm,
+} from "@/lib/resolver/create";
+import { bindingFieldsFromSource } from "@/lib/resolver/market";
+import { HL_INTERVAL_MS, type HlInterval } from "@/lib/resolver/sources";
+import { v1Signer } from "@/lib/resolver/v1-signer";
+import type { RuleOp } from "@/lib/resolver/programs";
+
+const COINS = ["SOL", "BTC", "ETH"];
+const OPS: RuleOp[] = ["gt", "gte", "lt", "lte"];
+
+const fmtUtc = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+
+/** Hyperliquid mid prices, to suggest a threshold (public, CORS-open). */
+function useHlMids() {
+  return useQuery<Record<string, string>>({
+    queryKey: ["hl-mids"],
+    queryFn: async () => {
+      const res = await fetch("https://api.hyperliquid.xyz/info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "allMids" }),
+      });
+      return res.json();
+    },
+    refetchInterval: 30_000,
+  });
+}
 
 export default function CreateMarketPage() {
-  const [name, setName] = useState("");
-  const [durationValue, setDurationValue] = useState("30");
-  const [durationUnit, setDurationUnit] = useState<"min" | "hours" | "days">("days");
-  const [initialLiquidity, setInitialLiquidity] = useState("100");
-  // Initial YES price in percent (0..100). 50 = legacy default (5000 bps).
-  // Sent on-chain as basis points (5000 = 50%).
-  const [initialPricePct, setInitialPricePct] = useState("50");
-  const [collateralMint, setCollateralMint] = useState(USDC_MINT.toBase58());
-  const [loading, setLoading] = useState(false);
-  const client = useClient();
-  const { publicKey } = useWallet();
   const router = useRouter();
-  const collat = useTokenInfo(collateralMint);
-  const decimals = collat.data?.decimals ?? 6;
-  const symbol = collat.data?.symbol ?? "USDC";
+  const queryClient = useQueryClient();
+  const { connection } = useConnection();
+  const { publicKey, wallet } = useWallet();
+  const mids = useHlMids();
 
-  // --- Computed values for simulation ---
-  const durNum = parseFloat(durationValue) || 0;
-  const durSeconds =
-    durationUnit === "min"
-      ? durNum * 60
-      : durationUnit === "hours"
-        ? durNum * 3600
-        : durNum * 86400;
-  const liquidity = parseFloat(initialLiquidity) || 0;
-  const liqLamports = liquidity * 10 ** decimals;
+  const [coin, setCoin] = useState("SOL");
+  const [interval, setIntervalValue] = useState<HlInterval>("1h");
+  const [candleStartMs, setCandleStartMs] = useState(() => nextCandleStart("1h"));
+  const [op, setOp] = useState<RuleOp>("gt");
+  const [threshold, setThreshold] = useState("");
+  const [minSignatures, setMinSignatures] = useState("3");
+  const [fallback, setFallback] = useState("");
+  const [name, setName] = useState("");
+  const [pricePct, setPricePct] = useState("50");
+  const [liquidity, setLiquidity] = useState("100");
+  const [busy, setBusy] = useState<null | "simulate" | "create">(null);
+  const [simResult, setSimResult] = useState<{ err: string | null; units: number | null; size: number } | null>(null);
 
-  // Mirror pm_math::suggest_l_zero_at_price: L_eff = budget / phi(Phi_inv(P)).
-  // Collapses to budget / phi(0) when seedPrice = 0.5.
-  const seedPct = Math.max(1, Math.min(99, parseFloat(initialPricePct) || 50));
-  const seedPrice = seedPct / 100;
-  const phiAtSeed = phi(phiInv(seedPrice));
-  const lEff = liqLamports > 0 && phiAtSeed > 0 ? liqLamports / phiAtSeed : 0;
-  const pv = lEff > 0 ? poolValue(seedPrice, lEff) : 0;
-  const dailyLvr = durSeconds > 0 && lEff > 0 ? expectedDailyLvr(seedPrice, lEff, durSeconds) : 0;
-  const expectedReturn = liqLamports / 2; // E[W_T] = W_0/2 (paper §8)
-  const expectedLoss = liqLamports - expectedReturn;
+  // Defaults that depend on outside state: the wallet (fallback) and the live price (threshold).
+  useEffect(() => {
+    if (publicKey && !fallback) setFallback(publicKey.toBase58());
+  }, [publicKey, fallback]);
+  const mid = mids.data?.[coin];
+  useEffect(() => {
+    if (mid && !threshold) setThreshold(Number(mid).toFixed(2));
+  }, [mid, threshold]);
 
-  const handleCreate = async () => {
-    if (!client || !publicKey || !name) return;
-    setLoading(true);
+  const len = HL_INTERVAL_MS[interval];
+  const candleChoices = useMemo(() => {
+    const first = nextCandleStart(interval);
+    return Array.from({ length: 8 }, (_, i) => first + i * len);
+  }, [interval, len]);
+
+  const form: CreateForm = {
+    coin,
+    interval,
+    candleStartMs,
+    op,
+    threshold,
+    minSignatures: Number(minSignatures),
+    fallback,
+    name,
+    priceBps: Math.round(Number(pricePct) * 100),
+    liquidity: Number(liquidity) || 0,
+    collateralMint: USDC_MINT,
+  };
+
+  // Live preview of what goes on chain (or the first validation error).
+  const preview = useMemo(() => {
     try {
-      if (durSeconds < 360) {
-        toast.error("Duration too short", { description: "Minimum 6 minutes." });
-        setLoading(false);
-        return;
-      }
-      // percent → basis points. 50% → 5000 bps. The program accepts 0 (legacy
-      // 50/50) or 100..=9900 (1%..99%). One SDK call builds init + deposit.
-      const initialPriceBps = Math.round(seedPct * 100);
-      const { marketId, signature } = await client.send.createMarket({
-        name,
-        durationSecs: Math.floor(durSeconds),
-        initialPriceBps,
-        depositUsdc: liquidity > 0 ? liquidity : undefined,
-        collateralMint: new PublicKey(collateralMint),
-      });
-      toast.success("Market created", {
-        description:
-          liquidity > 0 ? `ID: ${marketId} · Deposited ${liquidity} ${symbol}` : `ID: ${marketId}`,
-        action: {
-          label: "Solscan ↗",
-          onClick: () => window.open(solscanTxUrl(signature), "_blank"),
-        },
-      });
+      const spec = buildSpec(form, BigInt(0), Math.floor(Date.now() / 1000));
+      const { valueKind, voidValues } = bindingFieldsFromSource(spec.source);
+      return { ok: true as const, spec, valueKind, voidCount: voidValues.length };
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coin, interval, candleStartMs, op, threshold, minSignatures, fallback, name, pricePct]);
 
-      router.push(`/market/${marketId}`);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("WalletSign") || msg.includes("User rejected")) {
-        toast.info("Transaction cancelled");
-        setLoading(false);
+  const signer = v1Signer(wallet?.adapter, publicKey?.toBase58());
+
+  const run = async (mode: "simulate" | "create") => {
+    if (!publicKey) return;
+    setBusy(mode);
+    setSimResult(null);
+    try {
+      const marketId = randomMarketId();
+      const spec = buildSpec(form, marketId, Math.floor(Date.now() / 1000));
+      const built = await buildCreateTransaction(connection, RPC_URL, publicKey, spec, form.liquidity);
+      if (mode === "simulate") {
+        const sim = await simulateWire(RPC_URL, built.wire);
+        setSimResult({ err: sim.err, units: sim.unitsConsumed, size: built.size });
+        if (sim.err) console.warn("simulation logs", sim.logs);
         return;
       }
-      toast.error("Creation failed", { description: msg.slice(0, 150) });
+      if (!signer.ok) throw new Error(signer.reason);
+      const signed = await signer.sign(built.wire);
+      const signature = await sendWire(RPC_URL, signed);
+      toast.info("Sent, confirming…");
+      const conf = await connection.confirmTransaction(
+        { signature, blockhash: built.blockhash, lastValidBlockHeight: Number(built.lastValidBlockHeight) },
+        "confirmed",
+      );
+      if (conf.value.err) throw new Error(`Transaction failed: ${JSON.stringify(conf.value.err)}`);
+      toast.success("Market created", {
+        description: spec.name,
+        action: { label: "Solscan ↗", onClick: () => window.open(solscanTxUrl(signature), "_blank") },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["markets"] });
+      router.push(`/market/${marketId.toString()}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/reject|cancel/i.test(msg)) toast.info("Cancelled");
+      else toast.error(mode === "simulate" ? "Could not simulate" : "Creation failed", { description: msg.slice(0, 200) });
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   };
 
-  const expires = durSeconds > 0 ? new Date(Date.now() + durSeconds * 1000) : null;
+  const seg = (active: boolean) =>
+    `px-[10px] py-[5px] rounded-sm text-[11px] font-mono border cursor-pointer transition-all duration-[120ms] ${
+      active ? "text-text-hi border-line-2 bg-surface" : "text-muted border-line hover:text-text-hi"
+    }`;
+  const input =
+    "w-full bg-transparent border border-line-2 focus:border-muted rounded-lg px-[12px] py-[9px] text-[13px] text-text-hi font-mono outline-none";
 
   return (
     <>
       <StatusBar />
-      <main className="flex-1 max-w-2xl mx-auto w-full px-[48px] py-[32px]">
+      <main className="flex-1 max-w-4xl mx-auto w-full px-[16px] md:px-[48px] py-[32px]">
         <Link
           href="/markets"
           className="text-[12px] text-muted hover:text-text-hi transition-all duration-[120ms] mb-[16px] block font-mono tracking-[0.03em]"
@@ -110,225 +168,194 @@ export default function CreateMarketPage() {
           ← BACK
         </Link>
 
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_240px] gap-[16px]">
-          {/* Left: form */}
-          <div className="border border-line p-[24px] space-y-[16px]">
-            <div className="text-caption">CREATE MARKET</div>
-
-            {/* Question */}
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_300px] gap-[16px]">
+          <div className="border border-line p-[24px] space-y-[18px]">
             <div>
-              <div className="text-caption mb-[8px]">QUESTION</div>
-              <div
-                className={`border rounded-lg px-[12px] transition-all duration-[120ms] ${name.length > 64 ? "border-no" : "border-line-2 focus-within:border-muted"}`}
-              >
-                <input
-                  className="bg-transparent border-none outline-none text-text-hi text-[14px] py-[10px] w-full"
-                  placeholder="Will BTC hit $200k by December?"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={64}
-                />
-              </div>
-              <div className="flex justify-end mt-[4px]">
-                <span
-                  className={`text-[10px] font-mono ${name.length > 64 ? "text-no" : "text-muted"}`}
-                >
-                  {name.length}/64
-                </span>
-              </div>
+              <div className="text-caption">CREATE A MARKET</div>
+              <p className="text-[12px] text-text-dim mt-[6px] leading-[1.6]">
+                The market settles on one closed Hyperliquid candle, signed by Molpha nodes. Anyone can submit
+                the signed value after the close; the program checks it against the rule below.
+              </p>
             </div>
 
-            {/* Duration */}
-            <div>
-              <div className="flex items-center justify-between mb-[8px]">
-                <div className="text-caption">DURATION</div>
-                <div className="flex gap-[4px]">
-                  {(["min", "hours", "days"] as const).map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => {
-                        const v = parseFloat(durationValue) || 1;
-                        const toSec: Record<string, number> = { min: 60, hours: 3600, days: 86400 };
-                        const seconds = v * toSec[durationUnit];
-                        setDurationValue(String(Math.round(seconds / toSec[u])));
-                        setDurationUnit(u);
-                      }}
-                      className={`px-[8px] py-[3px] rounded-sm text-[10px] font-mono uppercase tracking-[0.05em] border cursor-pointer transition-all duration-[120ms] ${durationUnit === u ? "text-text-hi border-line-2 bg-surface" : "text-muted border-transparent"}`}
-                    >
-                      {u}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex gap-[6px] mb-[8px]">
-                {(durationUnit === "min"
-                  ? [
-                      { label: "10m", val: "10" },
-                      { label: "30m", val: "30" },
-                      { label: "45m", val: "45" },
-                      { label: "60m", val: "60" },
-                    ]
-                  : durationUnit === "hours"
-                    ? [
-                        { label: "2h", val: "2" },
-                        { label: "6h", val: "6" },
-                        { label: "12h", val: "12" },
-                        { label: "24h", val: "24" },
-                      ]
-                    : [
-                        { label: "1d", val: "1" },
-                        { label: "7d", val: "7" },
-                        { label: "14d", val: "14" },
-                        { label: "30d", val: "30" },
-                      ]
-                ).map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => setDurationValue(p.val)}
-                    className={`flex-1 py-[6px] rounded-sm text-[11px] font-mono border cursor-pointer transition-all duration-[120ms] ${durationValue === p.val ? "text-text-hi border-line-2 bg-surface" : "text-muted border-line hover:text-text-hi"}`}
-                  >
-                    {p.label}
+            <Field label="ASSET">
+              <div className="flex gap-[6px] flex-wrap">
+                {COINS.map((c) => (
+                  <button key={c} className={seg(coin === c)} onClick={() => { setCoin(c); setThreshold(""); }}>
+                    {c}
                   </button>
                 ))}
               </div>
+            </Field>
 
-              <AmountInput
-                label=""
-                unit={durationUnit.toUpperCase()}
-                type="number"
-                placeholder="30"
-                value={durationValue}
-                onChange={(e) => setDurationValue(e.target.value)}
-                min="1"
-                step="1"
-              />
-            </div>
-
-            {/* Collateral token (any SPL token, any decimals) */}
-            <TokenPicker value={collateralMint} onChange={setCollateralMint} />
-
-            {/* Initial Liquidity */}
-            <AmountInput
-              label="INITIAL LIQUIDITY"
-              unit={symbol}
-              type="number"
-              placeholder="100"
-              value={initialLiquidity}
-              onChange={(e) => setInitialLiquidity(e.target.value)}
-              min="0"
-              step="1"
-            />
-
-            {/* Initial YES price (% — 50% is the legacy default; pick a different
-                value if this market belongs to a multi-outcome group: 100/N) */}
-            <AmountInput
-              label="INITIAL YES PRICE"
-              unit="%"
-              type="number"
-              placeholder="50"
-              value={initialPricePct}
-              onChange={(e) => setInitialPricePct(e.target.value)}
-              min="1"
-              max="99"
-              step="0.01"
-            />
-            <p className="text-[10px] text-muted/70 font-mono -mt-[8px]">
-              50% = standard binary market. For a group leg of N outcomes, use {"{100 / N}"}% (e.g.
-              7.14 for 14 teams).
-            </p>
-
-            {expires && (
-              <p className="text-[11px] text-muted font-mono">
-                Expires{" "}
-                {expires.toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}{" "}
-                {expires.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
-              </p>
-            )}
-
-            <Button
-              variant="secondary"
-              className="w-full"
-              onClick={handleCreate}
-              disabled={!publicKey || !name || name.length > 64 || loading || durNum <= 0}
-            >
-              {loading ? "Creating..." : "Create Market"}
-            </Button>
-
-            {!publicKey && (
-              <p className="text-[11px] text-muted font-mono text-center">
-                Connect wallet to create.
-              </p>
-            )}
-
-            <div className="pt-[8px] border-t border-line">
-              <p className="text-[10px] font-mono text-muted uppercase tracking-[0.05em] mb-[8px]">
-                Multi-outcome (N teams / candidates)
-              </p>
-              <Link
-                href="/create-group"
-                className="block border border-line-2 rounded-lg px-[12px] py-[10px] text-[12px] font-mono text-text-hi hover:bg-surface-2 transition-all duration-[120ms]"
+            <Field label="CANDLE">
+              <div className="flex gap-[6px] mb-[8px]">
+                {MARKET_INTERVALS.map((i) => (
+                  <button
+                    key={i}
+                    className={seg(interval === i)}
+                    onClick={() => {
+                      setIntervalValue(i);
+                      setCandleStartMs(nextCandleStart(i));
+                    }}
+                  >
+                    {i}
+                  </button>
+                ))}
+              </div>
+              <select
+                className={input}
+                value={candleStartMs}
+                onChange={(e) => setCandleStartMs(Number(e.target.value))}
               >
-                → Create a group market (2..32 legs)
-              </Link>
-              <p className="text-[10px] text-muted/60 font-mono mt-[6px]">
-                Wraps N binary markets seeded at 100/N% each so Σ p_i = 1 at open. One form, the UI
-                orchestrates all transactions.
-              </p>
+                {candleChoices.map((s) => (
+                  <option key={s} value={s} className="bg-bg">
+                    {fmtUtc(s)} → {fmtUtc(s + len)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-muted font-mono mt-[4px]">Trading closes when the candle closes.</p>
+            </Field>
+
+            <Field label="RESOLVES YES IF THE CLOSE IS">
+              <div className="flex gap-[6px] items-center">
+                {OPS.map((o) => (
+                  <button key={o} className={seg(op === o)} onClick={() => setOp(o)}>
+                    {RULE_SYMBOL[o]}
+                  </button>
+                ))}
+                <input
+                  className={input}
+                  value={threshold}
+                  onChange={(e) => setThreshold(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="price"
+                />
+              </div>
+              {mid && (
+                <p className="text-[10px] text-muted font-mono mt-[4px]">
+                  {coin} now: {Number(mid).toFixed(4)} (Hyperliquid mid)
+                </p>
+              )}
+            </Field>
+
+            <Field label="QUESTION">
+              <input
+                className={input}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={defaultName({ coin, interval, op, threshold: threshold || "…" })}
+                maxLength={64}
+              />
+            </Field>
+
+            <div className="grid grid-cols-2 gap-[12px]">
+              <Field label="INITIAL YES %">
+                <input className={input} value={pricePct} onChange={(e) => setPricePct(e.target.value)} inputMode="numeric" />
+              </Field>
+              <Field label="LIQUIDITY (mUSDC)">
+                <input className={input} value={liquidity} onChange={(e) => setLiquidity(e.target.value)} inputMode="decimal" />
+              </Field>
             </div>
+
+            <details className="border-t border-line pt-[12px]">
+              <summary className="text-caption cursor-pointer">ADVANCED</summary>
+              <div className="space-y-[14px] mt-[12px]">
+                <Field label="MINIMUM SIGNATURES">
+                  <input className={input} value={minSignatures} onChange={(e) => setMinSignatures(e.target.value)} inputMode="numeric" />
+                  <p className="text-[10px] text-muted font-mono mt-[4px]">
+                    The resolver refuses an attestation signed by fewer Molpha nodes.
+                  </p>
+                </Field>
+                <Field label="FALLBACK RESOLVER">
+                  <input className={input} value={fallback} onChange={(e) => setFallback(e.target.value)} placeholder="address" />
+                  <p className="text-[10px] text-muted font-mono mt-[4px]">
+                    Can settle the market by hand only if nobody submits a valid attestation within a day of the close.
+                  </p>
+                </Field>
+              </div>
+            </details>
+
+            {!publicKey ? (
+              <p className="text-[12px] text-muted font-mono">Connect a wallet to create a market.</p>
+            ) : (
+              <div className="space-y-[8px]">
+                {!signer.ok && <p className="text-[12px] text-no font-mono leading-[1.5]">{signer.reason}</p>}
+                <div className="flex gap-[8px]">
+                  <Button
+                    variant="secondary"
+                    disabled={!preview.ok || busy !== null}
+                    onClick={() => run("simulate")}
+                  >
+                    {busy === "simulate" ? "Simulating…" : "Simulate"}
+                  </Button>
+                  <Button
+                    className="flex-1"
+                    disabled={!preview.ok || !signer.ok || busy !== null}
+                    onClick={() => run("create")}
+                  >
+                    {busy === "create" ? "Creating…" : "Create market"}
+                  </Button>
+                </div>
+                {simResult && (
+                  <p className={`text-[11px] font-mono ${simResult.err ? "text-no" : "text-yes"}`}>
+                    {simResult.err
+                      ? `Simulation failed: ${simResult.err}`
+                      : `Simulation ok: ${simResult.units?.toLocaleString() ?? "?"} CU, ${simResult.size} bytes (v1).`}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Right: LP simulation */}
-          <div className="border border-line p-[16px] space-y-[10px] h-fit">
-            <div className="text-caption">LP SIMULATION</div>
-
-            {liquidity > 0 && durSeconds > 0 ? (
+          <aside className="border border-line p-[16px] space-y-[10px] h-fit">
+            <div className="text-caption">ON CHAIN</div>
+            {preview.ok ? (
               <>
-                <MetaRow label="Pool Value" value={formatAmount(pv, decimals, { symbol })} />
-                <MetaRow
-                  label="Daily LVR cost"
-                  value={formatAmount(dailyLvr, decimals, { symbol })}
-                />
-                <MetaRow
-                  label="Expected return"
-                  value={`~${formatAmount(expectedReturn, decimals, { symbol })}`}
-                />
-                <MetaRow
-                  label="Expected loss (LVR)"
-                  value={`~${formatAmount(expectedLoss, decimals, { symbol })}`}
-                />
-                <MetaRow label="Return %" value="-50.0%" last />
-
-                {/* Visual bar */}
-                <div className="pt-[8px]">
-                  <div className="flex justify-between text-[10px] font-mono mb-[4px]">
-                    <span className="text-yes">You keep ~50%</span>
-                    <span className="text-no">LVR ~50%</span>
-                  </div>
-                  <div className="h-[8px] bg-no/20 rounded-full overflow-hidden">
-                    <div className="h-full bg-yes rounded-full" style={{ width: "50%" }} />
-                  </div>
+                <p className="text-[13px] text-text-hi leading-[1.4]">{preview.spec.name}</p>
+                <div>
+                  <MetaRow label="Trading closes" value={fmtUtc(preview.spec.endTs * 1000)} />
+                  <MetaRow label="Resolvable from" value={fmtUtc((preview.spec.endTs + 60) * 1000)} />
+                  <MetaRow label="Fallback from" value={fmtUtc((preview.spec.endTs + 60 + 86_400) * 1000)} />
+                  <MetaRow label="Rule" value={`close ${RULE_SYMBOL[op]} ${threshold}`} />
+                  <MetaRow label="Value" value={`${preview.valueKind}, 4 decimals`} />
+                  <MetaRow label="Min signatures" value={minSignatures} />
+                  <MetaRow label="Void values" value={String(preview.voidCount)} />
+                  <MetaRow
+                    label="Source id"
+                    value={<span title={bytesToHex(preview.spec.source.id)}>{bytesToHex(preview.spec.source.id).slice(0, 12)}…</span>}
+                  />
+                  <MetaRow label="Source size" value={`${preview.spec.source.bytes.length} B`} last />
                 </div>
-
-                <p className="text-[10px] text-muted/60 font-mono pt-[4px]">
-                  Based on E[W_T] = W_0/2 (random walk). Actual returns depend on trading activity
-                  and price path.
-                </p>
+                <details>
+                  <summary className="text-[10px] font-mono text-muted cursor-pointer uppercase tracking-[0.05em]">
+                    Source (stored in the binding)
+                  </summary>
+                  <pre className="mt-[8px] text-[10px] leading-[1.5] text-text-dim whitespace-pre-wrap break-all font-mono max-h-[260px] overflow-auto">
+                    {JSON.stringify(preview.spec.source.doc, null, 2)}
+                  </pre>
+                </details>
               </>
             ) : (
-              <p className="text-[11px] text-muted font-mono">
-                Set duration and liquidity to see LP projections.
-              </p>
+              <p className="text-[12px] text-no font-mono leading-[1.5]">{preview.error}</p>
             )}
-          </div>
+            <p className="text-[10px] text-muted/70 font-mono leading-[1.5] pt-[6px] border-t border-line">
+              One v1 transaction: binding, pm-AMM market (owned by the resolver), and your liquidity.
+              It needs a wallet that signs v1 transactions (Backpack).
+            </p>
+          </aside>
         </div>
       </main>
     </>
   );
 }
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-caption mb-[8px]">{label}</div>
+      {children}
+    </div>
+  );
+}
+

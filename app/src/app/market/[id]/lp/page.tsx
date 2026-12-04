@@ -34,7 +34,7 @@ import Link from "next/link";
 export default function LpPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { data: markets, isLoading } = useMarkets();
-  const market = markets?.find((m) => m.marketId === Number(id));
+  const market = markets?.find((m) => m.marketId === id);
 
   const tok = useTokenInfo(market?.collateralMint);
   const decimals = tok.data?.decimals ?? 6;
