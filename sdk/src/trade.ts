@@ -10,7 +10,7 @@ import {
   createCloseAccountInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
-import { PROTOCOL_DAO, SWAP_FEE_BPS, type MarketAccount, type SwapDirection } from "@pm-amm/sdk";
+import { PROTOCOL_DAO, SWAP_FEE_BPS, type MarketAccount, type SwapDirection } from "./pm-amm.js";
 import { estimateSwapOutput, i80f48ToNumber } from "@pm-amm/sdk/math";
 import { pmAmmClient } from "./read.js";
 import { computeBudget } from "./resolve.js";
