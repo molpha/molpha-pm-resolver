@@ -26,8 +26,8 @@ kp_id="$(solana-keygen pubkey "$PROGRAM_KEYPAIR")"
 src_id="$(sed -nE 's/^declare_id!\("([^"]+)"\);/\1/p' "$ROOT/programs/molpha_resolver/src/lib.rs")"
 toml_id="$(sed -nE '/^\[programs\.devnet\]/,/^\[/{s/^molpha_resolver = "([^"]+)"/\1/p;}' "$ROOT/Anchor.toml")"
 idl_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["address"])' "$ROOT/target/idl/molpha_resolver.json")"
-keeper_idl_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["address"])' "$ROOT/keeper/idl/molpha_resolver.json")"
-for pair in "keypair:$kp_id" "declare_id:$src_id" "Anchor.toml devnet:$toml_id" "target IDL:$idl_id" "keeper IDL:$keeper_idl_id"; do
+keeper_idl_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["address"])' "$ROOT/sdk/src/idl/molpha_resolver.json")"
+for pair in "keypair:$kp_id" "declare_id:$src_id" "Anchor.toml devnet:$toml_id" "target IDL:$idl_id" "package IDL:$keeper_idl_id"; do
   name="${pair%%:*}"; id="${pair#*:}"
   [[ "$id" == "$EXPECTED_PROGRAM_ID" ]] && ok "$name = $id" || fail "$name = $id, expected $EXPECTED_PROGRAM_ID"
 done
@@ -51,10 +51,11 @@ elif (( sbpf < 3 )) && [[ "$simd0500" == "active" ]]; then
 else
   ok "molpha_resolver.so is sBPF v$sbpf, enabled on this cluster (SIMD-0500 $simd0500)"
 fi
-cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/keeper/idl/molpha_resolver.json" \
-  && ok "keeper/idl matches target/idl" || fail "keeper/idl/molpha_resolver.json differs from target/idl: copy it"
+cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/sdk/src/idl/molpha_resolver.json" \
+  && ok "sdk/src/idl matches target/idl" || fail "sdk/src/idl/molpha_resolver.json differs from target/idl: copy it"
 if [[ $WITH_TESTS == 1 ]]; then
   (cd "$ROOT" && cargo test --workspace --locked -q >/dev/null 2>&1) && ok "cargo test --workspace" || fail "cargo test --workspace failed"
+  (cd "$ROOT/sdk" && pnpm test >/dev/null 2>&1) && ok "package tests" || fail "package tests failed"
   (cd "$ROOT/keeper" && pnpm test >/dev/null 2>&1) && ok "keeper tests" || fail "keeper tests failed"
 fi
 

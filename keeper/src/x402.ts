@@ -9,7 +9,7 @@
 import { BorshAccountsCoder, web3, type Idl } from "@anchor-lang/core";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import type { ParsedSource } from "@molpha/sdk";
-import { MOLPHA_IDL } from "./programs.js";
+import { MOLPHA_IDL } from "@molpha/pm-markets";
 import { getBase58Decoder } from "@solana/kit";
 import type { Client } from "./client.js";
 import { asRecord, decodeBase64Json, errorText, http, type HttpResult } from "./http.js";

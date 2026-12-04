@@ -79,7 +79,7 @@ DEPLOYER_KEYPAIR=~/keys/resolver-deployer.json scripts/deploy/preflight.sh --wit
 
 It checks:
 - the toolchain (solana-cli ≥ 4.0 for the deploy, anchor 1.2.1) and that the RPC is devnet;
-- that the program ID agrees in the keypair, `declare_id!`, `Anchor.toml`, `target/idl` and `keeper/idl`;
+- that the program ID agrees in the keypair, `declare_id!`, `Anchor.toml`, `target/idl` and `sdk/src/idl`;
 - that the `.so` is newer than every source, is the pinned sBPF version (v3), and that version is
   enabled on the cluster; that the keeper IDL is current;
 - that the devnet dependencies (pm-AMM, Metaplex, Molpha registry, mUSDC) are present and unchanged;

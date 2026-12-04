@@ -172,6 +172,9 @@ importers:
       '@anchor-lang/core':
         specifier: 1.2.1
         version: 1.2.1(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)
+      '@molpha/pm-markets':
+        specifier: link:../sdk
+        version: link:../sdk
       '@molpha/sdk':
         specifier: 0.3.0
         version: 0.3.0(@anchor-lang/core@1.2.1(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0))(bn.js@5.2.5)(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)

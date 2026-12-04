@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
-import { AnchorProvider, Program, Wallet, web3, type Idl } from "@anchor-lang/core";
+import { type Program, web3 } from "@anchor-lang/core";
 import { MolphaSDK, type MolphaSDKOptions } from "@molpha/sdk";
 import { walletFromKeypairFile } from "@molpha/sdk/utils";
 import type { Config } from "./config.js";
-import { MOLPHA_IDL, MOLPHA_PROGRAM_ID, RESOLVER_IDL } from "./programs.js";
+import { MOLPHA_IDL, MOLPHA_PROGRAM_ID, resolverProgram } from "@molpha/pm-markets";
+
+export { resolverProgram };
 
 export interface Client {
   cfg: Config;
@@ -14,13 +16,6 @@ export interface Client {
   /** The Molpha program (x402 pricing, registry). */
   programId: web3.PublicKey;
   resolver: Program;
-}
-
-/** The resolver program client; with no keypair it can still build instructions and read accounts. */
-export function resolverProgram(connection: web3.Connection, programId: string | null, keypair?: web3.Keypair): Program {
-  const idl = { ...RESOLVER_IDL, address: programId ?? RESOLVER_IDL.address } as Idl;
-  const provider = new AnchorProvider(connection, new Wallet(keypair ?? web3.Keypair.generate()), { commitment: "confirmed" });
-  return new Program(idl, provider);
 }
 
 /** One client on the configured cluster, gateway and keypair. The keypair file is read, never printed. */

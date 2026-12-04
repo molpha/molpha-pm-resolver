@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { web3 } from "@anchor-lang/core";
 import { bytesToHex, defineSource, encodeInt256Decimal, hexToBytes, jsonPriceSource, sx } from "@molpha/sdk";
-import { BN, coalitionKeyFor, evaluateRule, nodeSigners, preflight, type GatewayAttestation } from "./attestation.js";
+import { BN, coalitionKeyFor, evaluateRule, nodeSigners, preflight, type GatewayAttestation } from "@molpha/pm-markets";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
 import { bindingWarnings, boundSource, spendGate } from "./keeper.js";
@@ -15,7 +15,7 @@ import {
   resolverCoder,
   RESOLVER_IDL,
   type BindingView,
-} from "./programs.js";
+} from "@molpha/pm-markets";
 import { StateFile } from "./state.js";
 
 const int256 = (s: string) => encodeInt256Decimal(s, 4);

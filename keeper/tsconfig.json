@@ -9,7 +9,14 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "customConditions": [
+      "source"
+    ]
   },
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

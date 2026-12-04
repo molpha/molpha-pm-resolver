@@ -26,7 +26,9 @@ corrections in the implementation plan).
 - **Pin the source to a time.** `resolve` accepts any valid round from `observe_after` until the
   market is resolved. A source that reads a moving value (a current price) lets a cranker request
   rounds until one lands on the side it wants. Bind sources that read a fixed, closed data point
-  (the Hyperliquid candle source) in exact mode.
+  (the Hyperliquid candle source) in exact mode. `@molpha/pm-markets` builds markets from templates
+  only, and its `checkBinding` reports `pinned: false` for any market whose stored source is not
+  byte-identical to a template or whose trading outlasts the data point; agent tools refuse those.
 - **`void_values` and `value_kind` are the creator's.** The program cannot parse the preimage, so
   it trusts that every fallback word is listed and that the kind matches `output.type`. The keeper
   warns when they do not (`bindingWarnings`); the app should derive both from the source.
@@ -44,7 +46,7 @@ corrections in the implementation plan).
 v1 transactions (SIMD-0385, up to 4096 bytes and 64 accounts) are active on devnet and mainnet
 (feature `txv1aq4p…`). `init_binding` with the whole preimage plus `create_market` measure 1763
 bytes for the 854-byte Hyperliquid source and 3085 bytes at the program's limits (2048-byte
-preimage, 4 void values), 171k CU. `keeper/src/market.ts` builds it with `@solana/kit`
+preimage, 4 void values), 171k CU. `@molpha/pm-markets` (`sdk/src/market.ts`) builds it with `@solana/kit`
 (`createMarketV1Message`) and derives `value_kind` and `void_values` from the source.
 
 - In v1 an **unset compute-unit or loaded-data limit means 0**: set both in the message config
@@ -81,6 +83,17 @@ cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warni
 The suite runs against the real devnet pm-AMM and Metaplex binaries, the real Molpha Registry v5
 account and a real devnet attestation (see `fixtures/README.md`).
 
+## Package: `@molpha/pm-markets`
+
+`sdk/` (TypeScript, pnpm) is the client library the keeper, the MCP tools and the app share:
+time-pinned source templates and `checkBinding`, the one-transaction v1 create, market reads
+(price, position, settling event), trade and redeem transactions, and the `resolve` instruction.
+See `sdk/README.md`.
+
+```bash
+cd sdk && pnpm install && pnpm test
+```
+
 ## Keeper
 
 `keeper/` (TypeScript, pnpm) resolves live markets permissionlessly: it lists `Binding`s, waits for
@@ -88,5 +101,5 @@ account and a real devnet attestation (see `fixtures/README.md`).
 one x402 round, and submits `resolve` after a clean simulation. See `keeper/README.md`.
 
 ```bash
-cd keeper && pnpm install && pnpm test
+pnpm -C sdk install && cd keeper && pnpm install && pnpm test
 ```

@@ -1,7 +1,7 @@
 /** Test vectors shared with the Rust LiteSVM suite (`../fixtures`). */
 import { readFileSync } from "node:fs";
 import { bytesToHex } from "@molpha/sdk";
-import type { GatewayAttestation } from "./attestation.js";
+import type { GatewayAttestation } from "@molpha/pm-markets";
 
 const dir = new URL("../../fixtures/", import.meta.url);
 export const fixturePath = (name: string) => new URL(name, dir);
