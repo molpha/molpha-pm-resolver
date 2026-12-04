@@ -4,7 +4,7 @@
  */
 import { BorshEventCoder, web3 } from "@anchor-lang/core";
 import { bytesToHex, formatInt256Decimal } from "@molpha/sdk";
-import { PmAmmClient, type MarketAccount } from "@pm-amm/sdk";
+import { PmAmmClient, type MarketAccount } from "./pm-amm.js";
 import { i80f48ToNumber, priceFromReserves } from "@pm-amm/sdk/math";
 import { bindingPda, decodeBinding, listLiveBindings, PM_AMM_PROGRAM_ID, RESOLVER_IDL, type BindingView, type RuleOp } from "./programs.js";
 import { RULE_SYMBOL } from "./spec.js";

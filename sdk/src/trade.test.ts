@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import anchor, { web3 } from "@anchor-lang/core";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PROTOCOL_DAO, type MarketAccount } from "@pm-amm/sdk";
+import { PROTOCOL_DAO, type MarketAccount } from "./pm-amm.js";
 import { marketPda, PM_AMM_PROGRAM_ID } from "./programs.js";
 import { buildRedeem, buildTrade, estimateTrade, quoteTrade } from "./trade.js";
 import { fakeConnection } from "./test-fixtures.js";
