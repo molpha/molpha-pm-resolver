@@ -5,6 +5,7 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { priceFromReserves, i80f48ToNumber } from "@pm-amm/sdk/math";
 import { decodeName } from "@pm-amm/sdk";
 import { getClient } from "@/lib/pm-amm-client";
+import { listLiveBindings, type BindingView } from "@/lib/resolver/programs";
 
 const bnToNum = (bn: { toString(): string }): number => Number(BigInt(bn.toString()));
 
@@ -15,7 +16,7 @@ const PUBKEY_DEFAULT = "11111111111111111111111111111111";
 
 export interface MarketData {
   publicKey: string;
-  marketId: number;
+  marketId: string;
   authority: string;
   /** Collateral mint (any SPL token — not necessarily USDC). */
   collateralMint: string;
@@ -38,6 +39,8 @@ export interface MarketData {
    *  vault launch path). 0 = legacy 50/50. Used as the display price for
    *  freshly-launched markets with zero reserves. */
   initialPriceBps: number;
+  /** The resolver binding that owns this market (only bound markets are listed). */
+  binding: BindingView;
 }
 
 export function useMarkets() {
@@ -48,7 +51,13 @@ export function useMarkets() {
     queryFn: async () => {
       // Filter by current Market account size (443 bytes) to skip any
       // old-layout accounts left over from earlier devnet deploys.
-      const fetched = await getClient(connection).fetchAllMarkets(443);
+      // Only markets created through the resolver: their binding names them.
+      const [all, bindings] = await Promise.all([
+        getClient(connection).fetchAllMarkets(443),
+        listLiveBindings(connection),
+      ]);
+      const byMarket = new Map(bindings.map((b) => [b.market, b]));
+      const fetched = all.filter((acc) => byMarket.has(acc.publicKey.toBase58()));
 
       return fetched.map((acc) => {
         const m = acc.account;
@@ -109,7 +118,7 @@ export function useMarkets() {
         // Decode name: [u8; 64] → trim trailing zeros → UTF-8 string.
         const nameStr = decodeName(m.name);
 
-        const marketId = bnToNum(m.marketId);
+        const marketId = m.marketId.toString();
         // Anchor exposes Pubkey::default() as the system program address
         // ("111..."). Normalize that to "" so callers can test isAttached
         // with a plain truthy check.
@@ -135,6 +144,7 @@ export function useMarkets() {
           cumNoPerShare: i80f48ToNumber(m.cumNoPerShare),
           group,
           initialPriceBps,
+          binding: byMarket.get(acc.publicKey.toBase58())!,
         };
       });
     },

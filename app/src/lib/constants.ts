@@ -45,3 +45,7 @@ export function solscanTxUrl(signature: string): string {
 export function solscanAccountUrl(address: string): string {
   return `https://solscan.io/account/${address}${clusterQuery()}`;
 }
+
+/** pm-AMM's hosted devnet mUSDC faucet: POST {"wallet": "<pubkey>"} → 1000 mUSDC. */
+export const PM_AMM_FAUCET_URL =
+  process.env.NEXT_PUBLIC_FAUCET_URL || "https://pm-amm-devnet.vercel.app/api/faucet";
