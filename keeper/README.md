@@ -69,8 +69,8 @@ Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`
 
 `idl/` vendors the resolver IDL (from `anchor build`; a test compares it with `target/idl` when
 present), pm-AMM `d5b407b`, and Molpha release `MoLFzbM…` (molpha-solana-program `27bbbe6`).
-`@molpha/sdk` is pinned to `0.3.0-dev-20261119103714`, the build molpha-scenarios used for S3;
-move to `0.3.0` once the npm release-age gate allows it (after 2026-12-03 20:29 UTC).
+`@molpha/sdk` is pinned to the `0.3.0` release. It builds the same source bytes and ids as the
+`0.3.0-dev-20261119103714` build used for S3 (the golden fixtures are unchanged).
 
 ## Tests
 
