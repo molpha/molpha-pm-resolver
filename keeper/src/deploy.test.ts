@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { web3 } from "@anchor-lang/core";
-import { hlCandleClose } from "./sources.js";
+import { hlCandleClose } from "@molpha/pm-markets";
 import { hlMarketSpec } from "./create-market.js";
-import { depositLiquidityInstruction, pmAmmProgram } from "./market.js";
+import { depositLiquidityInstruction, pmAmmProgram } from "@molpha/pm-markets";
 import { hlRounds } from "./fixtures.js";
-import { marketPda, PM_AMM_PROGRAM_ID } from "./programs.js";
+import { marketPda, PM_AMM_PROGRAM_ID } from "@molpha/pm-markets";
 
 test("hlCandleClose reproduces the source the live S3 rounds signed", () => {
   const hl = hlRounds();

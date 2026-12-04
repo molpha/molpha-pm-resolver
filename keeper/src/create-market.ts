@@ -26,9 +26,9 @@ import {
 } from "@solana/kit";
 import { resolverProgram } from "./client.js";
 import { expandHome, rpcHost } from "./config.js";
-import { ata, createMarketV1Message, depositLiquidityInstruction, marketAccounts, pmAmmProgram, type MarketSpec } from "./market.js";
-import type { RuleOp } from "./programs.js";
-import { HL_INTERVAL_MS, hlCandleClose, type HlInterval } from "./sources.js";
+import { ata, createMarketV1Message, depositLiquidityInstruction, marketAccounts, pmAmmProgram, type MarketSpec } from "@molpha/pm-markets";
+import type { RuleOp } from "@molpha/pm-markets";
+import { HL_INTERVAL_MS, hlCandleClose, type HlInterval } from "@molpha/pm-markets";
 
 const MUSDC_DEVNET = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 /** Margin over pm-AMM's `end_ts > now + 300` for the time between building and landing. */

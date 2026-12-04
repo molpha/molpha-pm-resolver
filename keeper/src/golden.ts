@@ -6,13 +6,13 @@
  */
 import { writeFileSync } from "node:fs";
 import { web3 } from "@anchor-lang/core";
-import { coalitionKeyFor } from "./attestation.js";
+import { coalitionKeyFor } from "@molpha/pm-markets";
 import { resolverProgram } from "./client.js";
 import { fixturePath, hlRounds, registryV5 } from "./fixtures.js";
-import { marketPda } from "./programs.js";
-import { resolveInstruction } from "./resolve.js";
+import { marketPda } from "@molpha/pm-markets";
+import { resolveInstruction } from "@molpha/pm-markets";
 import { encodeInt256Decimal, parseCanonicalSource } from "@molpha/sdk";
-import { createMarketV1Message, type MarketSpec } from "./market.js";
+import { createMarketV1Message, type MarketSpec } from "@molpha/pm-markets";
 
 export const GOLDEN_MARKET_ID = 1000n;
 /** Placeholder signer; the Rust test puts its own cranker in slot 0. */

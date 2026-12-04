@@ -6,17 +6,18 @@
   "type": "module",
   "packageManager": "pnpm@12.8.1",
   "scripts": {
-    "keeper": "tsx src/cli.ts",
-    "golden": "tsx src/golden.ts",
+    "keeper": "tsx --conditions=source src/cli.ts",
+    "golden": "tsx --conditions=source src/golden.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/*.test.ts",
-    "create-market": "tsx src/create-market.ts"
+    "test": "node --conditions=source --import tsx --test src/*.test.ts",
+    "create-market": "tsx --conditions=source src/create-market.ts"
   },
   "engines": {
     "node": ">=20.19.0"
   },
   "dependencies": {
     "@anchor-lang/core": "1.2.1",
+    "@molpha/pm-markets": "link:../sdk",
     "@molpha/sdk": "0.3.0",
     "@noble/hashes": "^2.4.0",
     "@solana/kit": "^8.5.0",

@@ -1,5 +1,5 @@
 /**
- * Market creation for clients (the app, scripts): `init_binding` + `create_market` in ONE v1
+ * Market creation for clients (the app, agents, scripts): `init_binding` + `create_market` in ONE v1
  * transaction (SIMD-0385, up to 4096 bytes, live on devnet and mainnet). `init_binding` carries the
  * whole source preimage (≤ 2048 bytes), and one transaction is atomic, so nobody can take the pm-AMM
  * market id between the binding and the market.
@@ -23,9 +23,10 @@ import {
   type Blockhash,
   type Instruction,
 } from "@solana/kit";
-import { fallbackWords, hexToBytes, type ParsedSource } from "@molpha/sdk";
+import { bytesToHex, fallbackWords, hexToBytes, type ParsedSource } from "@molpha/sdk";
 import { BN } from "./attestation.js";
-import { authPda, bindingPda, marketPda, PM_AMM_IDL, PM_AMM_PROGRAM_ID, type RuleOp, type ValueKind } from "./programs.js";
+import { authPda, bindingPda, marketPda, PM_AMM_IDL, PM_AMM_PROGRAM_ID, resolverProgram, type RuleOp, type ValueKind } from "./programs.js";
+import { compileMessage, type UnsignedTransaction } from "./tx.js";
 
 export const MPL_TOKEN_METADATA_ID = new web3.PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 const TOKEN_PROGRAM_ID = new web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -235,4 +236,49 @@ export async function createMarketV1Message(
   const size = getTransactionEncoder().encode(compileTransaction(message)).length;
   if (size > V1_MAX_TRANSACTION_SIZE) throw new Error(`create transaction is ${size} bytes, over the v1 limit`);
   return { message, size, instructions: ixs };
+}
+
+export interface CreateMarketTransaction extends UnsignedTransaction {
+  marketId: string;
+  market: string;
+  binding: string;
+  sourceId: string;
+  name: string;
+  endTs: number;
+  observeAfter: number;
+  fallbackAfter: number;
+  fallbackResolver: string;
+  liquidityAtomic: string;
+}
+
+/**
+ * The whole create as bytes: `init_binding` + `create_market` (+ `deposit_liquidity` when
+ * `liquidityAtomic > 0`) in one unsigned v1 transaction, signed by the creator alone. Reads nothing.
+ */
+export async function buildCreateMarket(
+  connection: web3.Connection,
+  resolver: web3.PublicKey | string,
+  creator: web3.PublicKey,
+  spec: MarketSpec,
+  blockhash: { blockhash: string; lastValidBlockHeight: bigint },
+  liquidityAtomic = 0n,
+): Promise<CreateMarketTransaction> {
+  const program = resolverProgram(connection, resolver);
+  const extra = liquidityAtomic > 0n ? [await depositLiquidityInstruction(pmAmmProgram(connection), creator, spec.marketId, spec.collateralMint, liquidityAtomic)] : [];
+  const { message } = await createMarketV1Message(program, creator, spec, blockhash, extra);
+  const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
+  const observeAfter = spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS;
+  return {
+    ...compileMessage(message),
+    marketId: spec.marketId.toString(),
+    market: a.market.toBase58(),
+    binding: a.binding.toBase58(),
+    sourceId: bytesToHex(spec.source.id),
+    name: spec.name,
+    endTs: spec.endTs,
+    observeAfter,
+    fallbackAfter: spec.fallbackAfter ?? observeAfter + MIN_FALLBACK_DELAY_SECS,
+    fallbackResolver: spec.fallbackResolver.toBase58(),
+    liquidityAtomic: liquidityAtomic.toString(),
+  };
 }

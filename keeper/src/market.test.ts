@@ -6,7 +6,7 @@ import { bytesToHex, defineSource, encodeInt256Decimal, sx } from "@molpha/sdk";
 import { resolverProgram } from "./client.js";
 import { fixturePath } from "./fixtures.js";
 import { GOLDEN_CREATOR, goldenCreate, goldenSpec } from "./golden.js";
-import { bindingFieldsFromSource, createMarketV1Message, initBindingInstruction, V1_MAX_TRANSACTION_SIZE } from "./market.js";
+import { bindingFieldsFromSource, createMarketV1Message, initBindingInstruction, V1_MAX_TRANSACTION_SIZE } from "@molpha/pm-markets";
 
 const program = resolverProgram(new web3.Connection("http://127.0.0.1:8899"), null);
 const blockhash = { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };

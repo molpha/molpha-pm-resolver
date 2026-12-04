@@ -30,13 +30,10 @@ status byte at offset 203):
 
 ## Market creation helper
 
-`src/market.ts` is for clients that create markets (the app, scripts), not for the keeper loop:
-
-- `createMarketV1Message(program, creator, spec, blockhash)`: `init_binding` (whole preimage) +
-  `create_market` as one unsigned v1 message, with the compute and loaded-data limits set (in v1
-  an unset limit means 0). Sign with the wallet, send base64-encoded.
-- `bindingFieldsFromSource(src)`: `value_kind` from `output.type`, `void_values` from the source's
-  fallback words. Never ask the creator for these.
+Market building lives in `@molpha/pm-markets` (`../sdk`), which the keeper links (`link:../sdk`,
+resolved from source with `--conditions=source`, so nothing needs building first). `pnpm
+create-market` uses its `createMarketV1Message`, `hlCandleClose` and `bindingFieldsFromSource`.
+Install `../sdk` once before the keeper: `pnpm -C ../sdk install`.
 
 ## Spending limits
 
@@ -55,20 +52,20 @@ Only a 400, 402 or 409 answer comes before settlement; any other answer counts a
 ## Run
 
 ```bash
-pnpm install
+pnpm -C ../sdk install && pnpm install
 KEYPAIR_PATH=~/keys/cranker.json pnpm keeper --once --dry-run        # read and preview; simulate only with a cached attestation; never pays or sends
 KEYPAIR_PATH=~/keys/cranker.json CONFIRM_SPEND=1 pnpm keeper          # loop every POLL_SECS (30)
 ```
 
 Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`),
-`RESOLVER_PROGRAM_ID` (overrides `idl/molpha_resolver.json`), `KEEPER_STATE`
+`RESOLVER_PROGRAM_ID` (overrides the package's resolver IDL), `KEEPER_STATE`
 (`.keeper-state.json`), `CU_LIMIT`, `CU_PRICE_MICROLAMPORTS`. Flags: `--once`, `--dry-run`,
 `--market=<pubkey>`.
 
 ## IDLs and versions
 
-`idl/` vendors the resolver IDL (from `anchor build`; a test compares it with `target/idl` when
-present), pm-AMM `d5b407b`, and Molpha release `MoLFzbM…` (molpha-solana-program `27bbbe6`).
+`@molpha/pm-markets` vendors the IDLs in `sdk/src/idl/`: the resolver's (from `anchor build`; a
+keeper test compares it with `target/idl` when present), pm-AMM `d5b407b`, and Molpha release `MoLFzbM…` (molpha-solana-program `27bbbe6`).
 `@molpha/sdk` is pinned to the `0.3.0` release. It builds the same source bytes and ids as the
 `0.3.0-dev-20261119103714` build used for S3 (the golden fixtures are unchanged).
 

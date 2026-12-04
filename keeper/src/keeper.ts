@@ -6,12 +6,13 @@
  * only fails the transaction.
  */
 import { bytesToHex, fallbackWords, parseCanonicalSource, type ParsedSource } from "@molpha/sdk";
-import { coalitionKeyFor, isGatewayAttestation, preflight, type GatewayAttestation } from "./attestation.js";
+import { coalitionKeyFor, isGatewayAttestation, preflight, type GatewayAttestation } from "@molpha/pm-markets";
 import type { Client } from "./client.js";
 import { formatUsdc } from "./config.js";
 import { asRecord, errorText, http } from "./http.js";
-import { authPda, decodeMarket, listLiveBindings, registryPda, type BindingView } from "./programs.js";
-import { anchorErrorName, computeBudget, resolveInstruction, simulateAndSend } from "./resolve.js";
+import { authPda, decodeMarket, listLiveBindings, registryPda, type BindingView } from "@molpha/pm-markets";
+import { anchorErrorName, computeBudget, resolveInstruction } from "@molpha/pm-markets";
+import { simulateAndSend } from "./resolve.js";
 import type { StateFile } from "./state.js";
 import { pay, planRound, quote, readPricing } from "./x402.js";
 

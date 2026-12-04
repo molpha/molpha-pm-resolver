@@ -7,3 +7,4 @@ test-ledger/
 .env*
 .keeper-state.json
 .keeper-state.json.tmp
+sdk/dist/

@@ -4,7 +4,7 @@
  * spent per market, and the markets it resolved.
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isGatewayAttestation, type GatewayAttestation } from "./attestation.js";
+import { isGatewayAttestation, type GatewayAttestation } from "@molpha/pm-markets";
 
 export interface MarketState {
   roundsPaid: number;

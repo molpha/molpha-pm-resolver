@@ -61,6 +61,43 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  sdk:
+    name: Package (@molpha/pm-markets)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: sdk/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: sdk/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        # Offline: fixtures from ../fixtures (the golden create and resolve the Rust suite runs).
+        run: pnpm test
+
+      - name: Build
+        run: pnpm run build
+
   keeper:
     name: Keeper
     runs-on: ubuntu-latest
@@ -83,7 +120,14 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-          cache-dependency-path: keeper/pnpm-lock.yaml
+          cache-dependency-path: |
+            keeper/pnpm-lock.yaml
+            sdk/pnpm-lock.yaml
+
+      - name: Install the package's dependencies
+        # The keeper links ../sdk (`link:`), which resolves its imports from sdk/node_modules.
+        run: pnpm install --frozen-lockfile
+        working-directory: sdk
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

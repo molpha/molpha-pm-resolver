@@ -1,19 +1,21 @@
 /**
- * The three programs the keeper reads or calls: the resolver (our IDL), pm-AMM (its published IDL at
- * d5b407b) and Molpha (release `MoLFzbM…`). IDLs are vendored under `keeper/idl/`; `idl.test.ts`
- * checks the resolver copy against `target/idl` when a build is present.
+ * The three programs a market touches: the resolver (our IDL), pm-AMM (its published IDL at d5b407b)
+ * and Molpha (release `MoLFzbM…`). The IDLs are vendored under `src/idl/`; the keeper's
+ * `idl.test.ts` checks the resolver copy against `target/idl` when a build is present.
  */
-import { readFileSync } from "node:fs";
-import { BorshAccountsCoder, web3, type Idl } from "@anchor-lang/core";
+import { AnchorProvider, BorshAccountsCoder, Program, Wallet, web3, type Idl } from "@anchor-lang/core";
 import { getBase58Decoder } from "@solana/kit";
+import molphaIdl from "./idl/molpha.json" with { type: "json" };
+import resolverIdl from "./idl/molpha_resolver.json" with { type: "json" };
+import pmAmmIdl from "./idl/pm_amm.json" with { type: "json" };
 
-const idlDir = new URL("../idl/", import.meta.url);
-const loadIdl = (name: string) => JSON.parse(readFileSync(new URL(name, idlDir), "utf8")) as Idl & { address: string };
+type AddressedIdl = Idl & { address: string };
+export const RESOLVER_IDL = resolverIdl as unknown as AddressedIdl;
+export const PM_AMM_IDL = pmAmmIdl as unknown as AddressedIdl;
+export const MOLPHA_IDL = molphaIdl as unknown as AddressedIdl;
 
-export const RESOLVER_IDL = loadIdl("molpha_resolver.json");
-export const PM_AMM_IDL = loadIdl("pm_amm.json");
-export const MOLPHA_IDL = loadIdl("molpha.json");
-
+/** The resolver's devnet deployment, from its IDL. */
+export const RESOLVER_PROGRAM_ID = new web3.PublicKey(RESOLVER_IDL.address);
 export const PM_AMM_PROGRAM_ID = new web3.PublicKey(PM_AMM_IDL.address);
 export const MOLPHA_PROGRAM_ID = new web3.PublicKey(MOLPHA_IDL.address);
 
@@ -128,4 +130,11 @@ export function decodeMarket(data: Buffer): MarketView {
     winningSide: m.winning_side,
     name: m.name,
   };
+}
+
+/** The resolver program client; with no keypair it can still build instructions and read accounts. */
+export function resolverProgram(connection: web3.Connection, programId: string | web3.PublicKey | null = null, keypair?: web3.Keypair): Program {
+  const address = programId ? new web3.PublicKey(programId).toBase58() : RESOLVER_IDL.address;
+  const provider = new AnchorProvider(connection, new Wallet(keypair ?? web3.Keypair.generate()), { commitment: "confirmed" });
+  return new Program({ ...RESOLVER_IDL, address } as Idl, provider);
 }
