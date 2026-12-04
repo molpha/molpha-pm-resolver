@@ -97,7 +97,10 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
           {event?.kind === "molpha" && (
             <>
               <MetaRow label="Signed value" value={<span className="text-text-hi">{formatValue(b, event.value, decimals)}</span>} />
-              <MetaRow label="Rule" value={`${formatValue(b, event.value, decimals)} ${RULE_SYMBOL[b.ruleOp]} ${threshold} → ${event.side.toUpperCase()}`} />
+              <MetaRow
+                label="Rule"
+                value={`${formatValue(b, event.value, decimals)} ${event.side === "yes" ? "" : "is not "}${RULE_SYMBOL[b.ruleOp]} ${threshold} → ${event.side.toUpperCase()}`}
+              />
               <MetaRow label="Signed at" value={fmtUtc(Number(event.timestampMs) / 1000)} />
               <MetaRow label="Signatures required" value={`${event.signaturesRequired} (registry v${event.registryVersion})`} />
               <MetaRow
