@@ -1,3 +1,8 @@
-ignoredBuiltDependencies:
-  - sharp
-  - unrs-resolver
+# pnpm 12 reads allowBuilds (ignoredBuiltDependencies no longer stops ERR_PNPM_IGNORED_BUILDS).
+allowBuilds:
+  esbuild: true
+  sharp: false
+  unrs-resolver: false
+  bufferutil: false
+  utf-8-validate: false
+  bigint-buffer: false
