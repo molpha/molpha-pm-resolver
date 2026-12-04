@@ -13,10 +13,17 @@ EXPECTED_PROGRAM_ID="${EXPECTED_PROGRAM_ID:-A18xXEJtBoXnDHVRksVZajBo4YFLyxUqPMEx
 DEPLOYER_KEYPAIR="${DEPLOYER_KEYPAIR:-}"
 # Priority fee for deploy transactions (micro-lamports per CU).
 CU_PRICE="${CU_PRICE:-10000}"
-# sBPF version to build: `anchor build --arch v2`. Anchor 1.2.1 defaults to v3, which devnet and
-# mainnet do not enable (feature BUwGLeF3…); a v3 binary fails to deploy with "Detected
-# sbpf_version required by the executable which are not enabled".
-SBPF_ARCH="v2"
+# sBPF version to build: `anchor build --arch v3` (also Anchor 1.2.1's default). Devnet runs
+# Agave 4.5 with SIMD-0500 active, which refuses to deploy or upgrade v0, v1 and v2.
+SBPF_ARCH="v3"
+# Deploying a v3 binary needs solana-cli >= 4.0: 3.x cannot parse the current v3 ELF and checks a
+# retired v3 gate. Builds may stay on the pinned 3.1.10; point the deploy scripts at a 4.x CLI with
+# SOLANA_BIN_DIR (e.g. ~/.local/share/solana/install/releases/4.1.1/solana-release/bin).
+if [[ -n "${SOLANA_BIN_DIR:-}" ]]; then
+  [[ -x "$SOLANA_BIN_DIR/solana" ]] || { echo "SOLANA_BIN_DIR has no solana binary: $SOLANA_BIN_DIR" >&2; exit 1; }
+  PATH="$SOLANA_BIN_DIR:$PATH"
+fi
+SOLANA_MIN_DEPLOY_MAJOR=4
 
 PM_AMM_ID="GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
 PM_AMM_SHA256="f8c52a12d4355fd6f1b9d82fd1e593513d7492791ec47f7e293cf697f5063460"
@@ -40,15 +47,30 @@ rent_lamports() { solana rent --lamports --url "$RPC_URL" "$1" | awk '/Rent-exem
 
 # sBPF version of an ELF: the low byte of e_flags (offset 48).
 sbpf_version() { python3 -c 'import struct,sys; print(struct.unpack_from("<I", open(sys.argv[1], "rb").read(52), 48)[0])' "$1"; }
-# Feature gate that enables deploying sBPF version $1 (v0 needs none).
+# Feature gate that enables sBPF version $1 (v0 needs none), as in Agave >= 4.0. The v3 gate
+# 5cC3… (SIMD-0178/0189/0377) replaced 3.x's BUwGLeF3…, which was never requested on any cluster.
 sbpf_feature() {
   case "$1" in
     0) echo "" ;;
     1) echo "JE86WkYvTrzW8HgNmrHY7dFYpCmSptUpKupbo2AdQ9cG" ;;
     2) echo "F6UVKh1ujTEFK3en2SyAL3cdVnqko1FVEXWhmdLRu6WP" ;;
-    3) echo "BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC" ;;
+    3) echo "5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC" ;;
     *) echo "unknown" ;;
   esac
+}
+# SIMD-0500: once active, the loader refuses to deploy, upgrade or finalize v0, v1 and v2.
+SIMD0500_FEATURE="B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g"
+
+# Whether feature $1 is active on the cluster, read from its account (works for gates the local
+# CLI does not know). Prints "active", "pending" or "absent".
+feature_state() {
+  rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getAccountInfo\",\"params\":[\"$1\",{\"encoding\":\"base64\"}]}" \
+    | python3 -c '
+import base64, json, sys
+v = json.load(sys.stdin)["result"]["value"]
+if not v or v["owner"] != "Feature111111111111111111111111111111111111": print("absent"); sys.exit()
+d = base64.b64decode(v["data"][0])
+print("active" if len(d) >= 9 and d[0] == 1 else "pending")'
 }
 
 file_size() { wc -c < "$1" | tr -d ' '; }

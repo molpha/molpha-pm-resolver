@@ -12,7 +12,8 @@ echo "Preflight: resolver → $(rpc_host)"
 echo "Toolchain"
 solana_v="$(solana --version | awk '{print $2}')"
 anchor_v="$(anchor --version | awk '{print $2}')"
-[[ "$solana_v" == "3.1.10" ]] && ok "solana-cli $solana_v" || warn "solana-cli $solana_v (pinned 3.1.10 in CI)"
+(( ${solana_v%%.*} >= SOLANA_MIN_DEPLOY_MAJOR )) && ok "solana-cli $solana_v (deploys sBPF v3)" \
+  || fail "solana-cli $solana_v cannot parse a v3 ELF: deploy needs >= $SOLANA_MIN_DEPLOY_MAJOR.0 (set SOLANA_BIN_DIR to a 4.x bin dir)"
 [[ "$anchor_v" == "1.2.1" ]] && ok "anchor $anchor_v" || fail "anchor $anchor_v, expected 1.2.1"
 
 echo "Cluster"
@@ -38,14 +39,17 @@ newest_src="$(find "$ROOT/programs" "$ROOT/idls" "$ROOT/Cargo.lock" -type f -new
   || fail "source changed after the last build ($newest_src): run anchor build --arch $SBPF_ARCH"
 sbpf="$(sbpf_version "$PROGRAM_SO")"
 gate="$(sbpf_feature "$sbpf")"
+simd0500="$(feature_state "$SIMD0500_FEATURE")"
 if [[ "v$sbpf" != "$SBPF_ARCH" ]]; then
-  fail "molpha_resolver.so is sBPF v$sbpf, expected $SBPF_ARCH: run anchor build --arch $SBPF_ARCH (Anchor defaults to v3)"
+  fail "molpha_resolver.so is sBPF v$sbpf, expected $SBPF_ARCH: run anchor build --arch $SBPF_ARCH"
 elif [[ "$gate" == "unknown" ]]; then
   fail "molpha_resolver.so has an unknown sBPF version ($sbpf)"
-elif [[ -n "$gate" ]] && ! solana feature status "$gate" --url "$RPC_URL" 2>/dev/null | grep -q "active since"; then
+elif [[ -n "$gate" && "$(feature_state "$gate")" != "active" ]]; then
   fail "sBPF v$sbpf is not enabled on this cluster (feature $gate)"
+elif (( sbpf < 3 )) && [[ "$simd0500" == "active" ]]; then
+  fail "SIMD-0500 is active on this cluster: it refuses to deploy sBPF v$sbpf (needs v3)"
 else
-  ok "molpha_resolver.so is sBPF v$sbpf, enabled on this cluster"
+  ok "molpha_resolver.so is sBPF v$sbpf, enabled on this cluster (SIMD-0500 $simd0500)"
 fi
 cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/keeper/idl/molpha_resolver.json" \
   && ok "keeper/idl matches target/idl" || fail "keeper/idl/molpha_resolver.json differs from target/idl: copy it"

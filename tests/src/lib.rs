@@ -51,7 +51,7 @@ pub fn fixture(name: &str) -> PathBuf {
 
 pub fn read_fixture(name: &str) -> Vec<u8> {
     std::fs::read(fixture(name)).unwrap_or_else(|e| {
-        panic!("cannot read fixture {name}: {e}\nRun scripts/fetch-fixtures.sh and `anchor build --arch v2` first")
+        panic!("cannot read fixture {name}: {e}\nRun scripts/fetch-fixtures.sh and `anchor build --arch v3` first")
     })
 }
 
@@ -143,7 +143,7 @@ impl Env {
             molpha_resolver::ID,
             fixture("../target/deploy/molpha_resolver.so"),
         )
-        .expect("build the program first: `anchor build --arch v2`");
+        .expect("build the program first: `anchor build --arch v3`");
         svm.add_program_from_file(pm_amm::ID, fixture("pm_amm.so"))
             .unwrap();
         svm.add_program_from_file(MPL_TOKEN_METADATA_ID, fixture("mpl_token_metadata.so"))

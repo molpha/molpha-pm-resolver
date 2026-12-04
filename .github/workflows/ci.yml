@@ -50,9 +50,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build the program (SBF)
-        # What `anchor build --arch v2` runs for the .so; the LiteSVM suite loads
-        # target/deploy/molpha_resolver.so. v2 is what devnet and mainnet enable (not v3).
-        run: cargo build-sbf --arch v2 --manifest-path programs/molpha_resolver/Cargo.toml
+        # What `anchor build --arch v3` runs for the .so (Anchor 1.2.1 passes platform-tools v1.57);
+        # the LiteSVM suite loads target/deploy/molpha_resolver.so. Devnet only deploys v3 (SIMD-0500).
+        run: cargo build-sbf --arch v3 --tools-version v1.57 --manifest-path programs/molpha_resolver/Cargo.toml
 
       - name: Fetch devnet binaries (pm-AMM, Metaplex)
         # Read-only RPC; sha256-pinned, so an upstream upgrade fails here on purpose.
