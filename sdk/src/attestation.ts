@@ -37,6 +37,31 @@ export function isGatewayAttestation(v: unknown): v is GatewayAttestation {
   );
 }
 
+/**
+ * A signed round in any of the shapes agents hand around, as a `GatewayAttestation`: the gateway's
+ * `data.attestation` (or the whole `data`), or the flat result `@molpha/mcp`'s `execute_x402_round` and
+ * `get_round_result` return (`valuePacked`, `s`, `commitmentAddr`, ...). Undefined for anything else.
+ */
+export function attestationFrom(v: unknown): GatewayAttestation | undefined {
+  if (isGatewayAttestation(v)) return v;
+  const r = v !== null && typeof v === "object" ? (v as Record<string, unknown>) : undefined;
+  if (!r) return undefined;
+  if (isGatewayAttestation(r.attestation)) return r.attestation;
+  const flat = (r.result !== null && typeof r.result === "object" ? r.result : r) as Record<string, unknown>;
+  if (typeof flat.valuePacked !== "string" || typeof flat.s !== "string") return undefined;
+  const a = {
+    payload: {
+      value: flat.valuePacked,
+      sourceId: String(flat.sourceId ?? ""),
+      registryVersion: Number(flat.registryVersion),
+      signaturesRequired: Number(flat.signaturesRequired),
+      timestamp: Number(flat.timestamp),
+    },
+    signature: { signature: flat.s, commitment: String(flat.commitmentAddr ?? ""), signersBitmap: String(flat.signersBitmap ?? "") },
+  };
+  return isGatewayAttestation(a) ? a : undefined;
+}
+
 /** `molpha_verifier::Attestation` as the Anchor TS coder takes it (camelCase, u64 as BN). */
 export function toIdlAttestation(a: GatewayAttestation) {
   return {

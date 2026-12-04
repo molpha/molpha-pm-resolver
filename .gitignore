@@ -8,3 +8,4 @@ test-ledger/
 .keeper-state.json
 .keeper-state.json.tmp
 sdk/dist/
+mcp/dist/

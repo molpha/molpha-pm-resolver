@@ -32,6 +32,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
+    "@noble/hashes": "^2.4.0",
     "@pm-amm/sdk": "0.2.0",
     "@solana/kit": "^8.5.0"
   },

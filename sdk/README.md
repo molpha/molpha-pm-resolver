@@ -1,8 +1,8 @@
 # @molpha/pm-markets
 
 Client library for pm-AMM markets settled by the Molpha resolver: build them from time-pinned
-templates, read them, trade them, and resolve them. Used by the keeper, the `@molpha/mcp` market
-tools and the web app.
+templates, read them, trade them, and resolve them. Used by the keeper and the resolver MCP server
+(`../mcp`, `@molpha/resolver-mcp`); the web app still has its own copy.
 
 ## Why templates
 
@@ -29,8 +29,15 @@ markets take 1h, 4h or 1d candles closing 10 minutes to 30 days ahead.
 | market | `buildCreateMarket` (one unsigned v1 transaction), `createMarketV1Message`, `marketAccounts` |
 | read | `listMarkets`, `readMarket`, `readPosition`, `readResolution`, `parseResolution`, `yesPrice` |
 | trade | `quoteTrade`, `buildTrade`, `buildRedeem` (unsigned v0 transactions) |
-| attestation, resolve | `preflight`, `coalitionKeyFor`, `resolveInstruction`, `buildResolve` |
+| attestation, resolve | `preflight`, `attestationFrom`, `coalitionKeyFor`, `resolveInstruction`, `buildResolve` |
+| source | `boundSource`, `bindingWarnings`, `previewBoundSource` (the gateway's free dry run) |
+| x402 | `planX402Round`, `quoteX402Round`, `payX402Round`, `readX402Pricing`, `keypairMessageSigner` |
 | tx | `signedWire`, `decodeWire`, `allSignaturesValid`, base64 helpers |
+
+`attestationFrom` reads a signed round in the gateway's shape or in the flat shape `@molpha/mcp`'s
+`execute_x402_round` returns. The x402 client checks the gateway's 402 quote against ProtocolConfig and
+the registry (price, treasury, mint, request memo) before the payer signs; the payer signs through a
+callback over the message bytes, so the module never holds a key.
 
 Transactions come back as bytes (`messageBytes`, `unsignedWire`, `signers`): a caller on another
 `@solana/kit` or `@solana/web3.js` copy signs `messageBytes` (ed25519) and calls `signedWire`.

@@ -5,16 +5,31 @@
  * CONFIRM_SPEND=1. The keeper holds no privileged key: anyone may run it, and a wrong attestation
  * only fails the transaction.
  */
-import { bytesToHex, fallbackWords, parseCanonicalSource, type ParsedSource } from "@molpha/sdk";
-import { coalitionKeyFor, isGatewayAttestation, preflight, type GatewayAttestation } from "@molpha/pm-markets";
+import type { ParsedSource } from "@molpha/sdk";
+import {
+  bindingWarnings,
+  boundSource,
+  coalitionKeyFor,
+  keypairMessageSigner,
+  payX402Round,
+  planX402Round,
+  preflight,
+  previewBoundSource,
+  quoteX402Round,
+  readX402Pricing,
+  type GatewayAttestation,
+} from "@molpha/pm-markets";
 import type { Client } from "./client.js";
 import { formatUsdc } from "./config.js";
-import { asRecord, errorText, http } from "./http.js";
 import { authPda, decodeMarket, listLiveBindings, registryPda, type BindingView } from "@molpha/pm-markets";
 import { anchorErrorName, computeBudget, resolveInstruction } from "@molpha/pm-markets";
 import { simulateAndSend } from "./resolve.js";
 import type { StateFile } from "./state.js";
-import { pay, planRound, quote, readPricing } from "./x402.js";
+
+export { bindingWarnings, boundSource };
+
+/** The keeper's round context: its gateway, cluster and Molpha SDK. */
+const roundContext = (c: Client) => ({ connection: c.connection, gatewayUrl: c.cfg.gatewayUrl, programId: c.programId, sdk: c.sdk });
 
 export interface TickOptions {
   /** Pay nothing and send nothing: stop before the x402 payment, simulate `resolve` with a cached attestation only. */
@@ -38,46 +53,6 @@ export type Outcome =
 
 const short = (k: { toBase58(): string }) => `${k.toBase58().slice(0, 6)}…`;
 
-/** The bound source, from the preimage on chain; its ID must be the binding's (init checked it). */
-export function boundSource(b: BindingView): ParsedSource {
-  const src = parseCanonicalSource(b.preimage);
-  if (bytesToHex(src.id) !== bytesToHex(b.sourceId)) throw new Error("preimage does not hash to the binding's source ID");
-  return src;
-}
-
-/**
- * Binding fields the creator typed that the program cannot check against the preimage: the value
- * kind must match the source's output type, every fallback word must be a void value (or a
- * fallback round resolves as if it were data), and the source should be exact mode (a tolerance
- * median can differ from round to round, so a cranker could shop for a side).
- */
-export function bindingWarnings(b: BindingView, src: ParsedSource): string[] {
-  const out: string[] = [];
-  const type = src.doc.output.type;
-  const kind = type === "int256" ? "int256" : type === "uint256" ? "uint256" : "word";
-  if (kind !== b.valueKind) out.push(`value_kind is ${b.valueKind}, the source outputs ${type}`);
-  const voids = new Set(b.voidValues.map((v) => bytesToHex(v)));
-  const missing = fallbackWords(src).filter((w) => !voids.has(w.replace(/^0x/, "")));
-  if (missing.length > 0) out.push(`fallback words not in void_values: ${missing.join(", ")}`);
-  if (src.doc.aggregation) out.push(`source is ${src.doc.aggregation.mode} mode, not exact`);
-  return out;
-}
-
-/** Free: runs the source once through the gateway's dry run. Refuses a source that errors or is inconclusive. */
-export async function previewOk(c: Client, b: BindingView, src: ParsedSource): Promise<{ ok: true; display: string } | { ok: false; why: string }> {
-  const r = await http(c.cfg.gatewayUrl, "/v1/source/preview", { body: { source: JSON.parse(src.canonical) as unknown } });
-  if (r.status !== 200) return { ok: false, why: `preview HTTP ${r.status}: ${errorText(r)}` };
-  const d = asRecord(asRecord(r.body)?.data) ?? {};
-  const err = asRecord(d.error);
-  if (err) return { ok: false, why: `preview ${String(err.stage)}: ${String(err.message)}` };
-  if (asRecord(d.policy)?.outcome === "inconclusive") return { ok: false, why: "preview: policy inconclusive (would sign the fallback)" };
-  const v = asRecord(d.value);
-  if (!v || typeof v.encoded !== "string") return { ok: false, why: "preview returned no value" };
-  const enc = v.encoded.replace(/^0x/, "");
-  if (b.voidValues.some((w) => bytesToHex(w) === enc)) return { ok: false, why: "preview value is a fallback word" };
-  return { ok: true, display: String(v.display) };
-}
-
 /** Why a round must not be paid, or `null` to pay. A dry run never pays, whatever CONFIRM_SPEND says. */
 export function spendGate(
   cfg: Pick<Client["cfg"], "confirmSpend" | "maxRoundUsdc" | "maxSpendUsdc">,
@@ -97,27 +72,27 @@ export function spendGate(
 async function payRound(c: Client, state: StateFile, b: BindingView, src: ParsedSource, o: TickOptions): Promise<GatewayAttestation | string> {
   const key = b.market.toBase58();
   const log = o.log;
-  const pricing = await readPricing(c);
+  const ctx = roundContext(c);
+  const pricing = await readX402Pricing(c.connection, c.programId);
   const quorum = Math.max(b.minSignatures, pricing.minSigners);
-  const plan = await planRound(c, src, quorum);
+  const plan = await planX402Round(ctx, src, quorum);
   const refused = spendGate(c.cfg, o.dryRun, plan.priceAtomic, state.totalSpentAtomic(), quorum);
   if (refused) return refused;
 
-  const q = await quote(c, plan);
-  const paid = await pay(c, q, c.cfg.maxRoundUsdc);
+  const q = await quoteX402Round(ctx, plan, c.owner);
+  const paid = await payX402Round(ctx, q, c.owner, await keypairMessageSigner(c.keypair.secretKey), c.cfg.maxRoundUsdc);
   // Only a 400, 402 or 409 comes before settlement; any other answer spent the payment.
-  const charged = ![400, 402, 409].includes(paid.http.status);
+  const charged = paid.charged;
   const before = state.get(key);
   state.update(key, {
     roundsPaid: before.roundsPaid + (charged ? 1 : 0),
     spentAtomic: (BigInt(before.spentAtomic) + (charged ? paid.amountAtomic : 0n)).toString(),
   });
   log(`  x402 round T=${quorum}: HTTP ${paid.http.status}, ${charged ? `paid ${formatUsdc(paid.amountAtomic)} USDC` : "not charged"}`);
-  if (paid.http.status !== 200) return `round HTTP ${paid.http.status}: ${errorText(paid.http)}`;
-  const d = asRecord(asRecord(paid.http.body)?.data) ?? {};
-  if (!isGatewayAttestation(d.attestation)) return "round answer carries no attestation";
-  state.update(key, { attestation: d.attestation, roundId: typeof d.roundId === "string" ? d.roundId : undefined, lastError: undefined });
-  return d.attestation;
+  if (paid.http.status !== 200) return `round HTTP ${paid.http.status}: ${paid.error ?? ""}`;
+  if (!paid.attestation) return "round answer carries no attestation";
+  state.update(key, { attestation: paid.attestation, roundId: paid.roundId, lastError: undefined });
+  return paid.attestation;
 }
 
 async function handle(c: Client, state: StateFile, b: BindingView, marketData: Buffer | undefined, nowSecs: number, o: TickOptions): Promise<Outcome> {
@@ -157,10 +132,10 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
     }
     const src = boundSource(b);
     for (const w of bindingWarnings(b, src)) o.log(`${tag}: warning: ${w}`);
-    const pv = await previewOk(c, b, src);
+    const pv = await previewBoundSource(c.cfg.gatewayUrl, b);
     if (!pv.ok) {
-      o.log(`${tag}: ${pv.why}`);
-      state.update(key, { lastError: pv.why });
+      o.log(`${tag}: ${pv.reason}`);
+      state.update(key, { lastError: pv.reason });
       return "preview-failed";
     }
     o.log(`${tag}: preview ${pv.display}`);

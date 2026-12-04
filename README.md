@@ -85,7 +85,7 @@ account and a real devnet attestation (see `fixtures/README.md`).
 
 ## Package: `@molpha/pm-markets`
 
-`sdk/` (TypeScript, pnpm) is the client library the keeper, the MCP tools and the app share:
+`sdk/` (TypeScript, pnpm) is the client library the keeper and the MCP server share (the app still has its own copy):
 time-pinned source templates and `checkBinding`, the one-transaction v1 create, market reads
 (price, position, settling event), trade and redeem transactions, and the `resolve` instruction.
 See `sdk/README.md`.
@@ -99,6 +99,14 @@ cd sdk && pnpm install && pnpm test
 `keeper/` (TypeScript, pnpm) resolves live markets permissionlessly: it lists `Binding`s, waits for
 `observe_after`, reads the bound source back from the on-chain preimage, previews it for free, pays
 one x402 round, and submits `resolve` after a clean simulation. See `keeper/README.md`.
+
+## MCP server: `@molpha/resolver-mcp`
+
+`mcp/` (TypeScript, pnpm) is an MCP server for agents: list templates and markets, create a market
+from template parameters, trade, resolve with a Molpha round and redeem, with no human operator. It
+is separate from `@molpha/mcp`, which covers the Molpha protocol itself (rounds, attestations,
+sources); `resolve_market` can buy its own round or take one an agent got from `@molpha/mcp`. See
+`mcp/README.md`.
 
 ```bash
 pnpm -C sdk install && cd keeper && pnpm install && pnpm test
