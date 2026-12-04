@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { web3 } from "@anchor-lang/core";
-import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, signedWire, toBase64 } from "@molpha/pm-markets";
+import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, toBase64 } from "@molpha/pm-markets";
 import { resetCounters } from "./markets.js";
 import { harness, marketFixture, MINT, NOW, stubFetch, type Harness } from "./test-helpers.js";
 import { parseClosesAt, specFor, TOOL_NAMES } from "./tools.js";
@@ -90,6 +90,14 @@ describe("the pinning gate", () => {
     }
     assert.equal(h.rec.sent.length, 0);
     assert.equal(h.rec.gateway.length, 0);
+  });
+
+  test("a local trade refuses a market on another collateral, since the cap is in USDC", async () => {
+    h.market = marketFixture(owner.publicKey, { pinned: true });
+    (h.market.account as { collateralMint: web3.PublicKey }).collateralMint = web3.Keypair.generate().publicKey;
+    const r = await h.call("trade_market", { market: h.market.summary.market, side: "yes", mode: "buy", amount: "1" });
+    assert.equal(r.value.code, "collateral_mismatch");
+    assert.equal(h.rec.sent.length, 0);
   });
 
   test("resolve refuses a market before its resolvable-from time, without asking the gateway", async () => {
@@ -223,6 +231,19 @@ describe("resolve_market", () => {
     assert.equal(r.value.side, "no");
     assert.equal(r.value.signature, "sig-1");
     assert.equal(h.rec.gateway.length, 0, "no preview and no payment when a round is given");
+  });
+
+  test("names the registry under MOLPHA_PROGRAM_ID, not the package default", async () => {
+    const market = marketFixture(owner.publicKey, { pinned: true, closesInSecs: -600 });
+    const custom = web3.Keypair.generate().publicKey;
+    await h.close();
+    h = await harness({ OWNER_KEYPAIR, MOLPHA_PROGRAM_ID: custom.toBase58() }, { now: market.binding.observeAfter + 10 });
+    h.market = market;
+    const r = await h.call("resolve_market", { market: market.summary.market, attestation: roundFor(market) });
+    assert.equal(r.ok, true, JSON.stringify(r.value));
+    const keys = web3.VersionedTransaction.deserialize(h.rec.sent[0]!).message.staticAccountKeys.map((k) => k.toBase58());
+    assert.ok(keys.includes(registryPda(5, custom).toBase58()));
+    assert.ok(!keys.includes(registryPda(5).toBase58()));
   });
 
   test("refuses a round on another source, and keeps it in the error", async () => {

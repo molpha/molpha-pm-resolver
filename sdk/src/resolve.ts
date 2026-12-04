@@ -1,18 +1,22 @@
 import { type Program, web3 } from "@anchor-lang/core";
 import type { CoalitionKey } from "@molpha/sdk";
 import { coalitionKeyFor, toIdlAttestation, toIdlCoalitionKey, type GatewayAttestation } from "./attestation.js";
-import { authPda, bindingPda, PM_AMM_PROGRAM_ID, registryPda, resolverProgram } from "./programs.js";
+import { authPda, bindingPda, MOLPHA_PROGRAM_ID, PM_AMM_PROGRAM_ID, registryPda, resolverProgram } from "./programs.js";
 import { compileV0, type UnsignedTransaction } from "./tx.js";
 
 const COMPUTE_BUDGET = new web3.PublicKey("ComputeBudget111111111111111111111111111111");
 
-/** `resolve(attestation, coalition_key)` with every account named, so building it reads nothing. */
+/**
+ * `resolve(attestation, coalition_key)` with every account named, so building it reads nothing. The registry
+ * is derived under `molphaProgram`, the Molpha program the resolver was built against.
+ */
 export async function resolveInstruction(
   program: Program,
   cranker: web3.PublicKey,
   market: web3.PublicKey,
   a: GatewayAttestation,
   ck: CoalitionKey,
+  molphaProgram: web3.PublicKey = MOLPHA_PROGRAM_ID,
 ): Promise<web3.TransactionInstruction> {
   return program.methods
     .resolve!(toIdlAttestation(a), toIdlCoalitionKey(ck))
@@ -21,7 +25,7 @@ export async function resolveInstruction(
       binding: bindingPda(program.programId, market),
       auth: authPda(program.programId, market),
       market,
-      registry: registryPda(a.payload.registryVersion),
+      registry: registryPda(a.payload.registryVersion, molphaProgram),
       pmAmmProgram: PM_AMM_PROGRAM_ID,
     })
     .instruction();
@@ -63,12 +67,13 @@ export async function buildResolve(
   cranker: web3.PublicKey,
   market: web3.PublicKey,
   a: GatewayAttestation,
-  opts: { computeUnitLimit?: number; priceMicroLamports?: number } = {},
+  opts: { computeUnitLimit?: number; priceMicroLamports?: number; molphaProgram?: web3.PublicKey } = {},
 ): Promise<UnsignedTransaction & { registry: string }> {
-  const registry = registryPda(a.payload.registryVersion);
+  const molphaProgram = opts.molphaProgram ?? MOLPHA_PROGRAM_ID;
+  const registry = registryPda(a.payload.registryVersion, molphaProgram);
   const info = await connection.getAccountInfo(registry, "confirmed");
   if (!info) throw new Error(`registry v${a.payload.registryVersion} is not on this cluster`);
-  const ix = await resolveInstruction(resolverProgram(connection, resolver), cranker, market, a, coalitionKeyFor(info.data, a));
+  const ix = await resolveInstruction(resolverProgram(connection, resolver), cranker, market, a, coalitionKeyFor(info.data, a), molphaProgram);
   const { blockhash } = await connection.getLatestBlockhash("confirmed");
   const budget = computeBudget(opts.computeUnitLimit ?? RESOLVE_CU_LIMIT, opts.priceMicroLamports ?? 0);
   return { ...compileV0(cranker, blockhash, [...budget, ix]), registry: registry.toBase58() };

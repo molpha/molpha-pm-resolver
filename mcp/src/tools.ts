@@ -622,6 +622,13 @@ function registerTradeMarket(server: McpServer, ctx: Context): void {
       requirePinned(m);
       const { amountIn, decimals, outDecimals, q } = await quoteFor(ctx, m, args, s.wallet);
       if (s.mode === "local") {
+        // The cap is in USDC: a market on another collateral would be counted at its token amount.
+        if (!m.account.collateralMint.equals(ctx.config.collateralMint)) {
+          throw new MarketError(
+            "collateral_mismatch",
+            `This market's collateral is ${m.account.collateralMint.toBase58()}, not this server's ${ctx.config.collateralMint.toBase58()} (MOLPHA_MARKETS_COLLATERAL_MINT), so MOLPHA_MARKET_MAX_TRADE_USDC cannot bound it. Trade it from another wallet with \`owner\`.`,
+          );
+        }
         const collateral = args.mode === "buy" ? asUsdcAtomic(amountIn, decimals) : asUsdcAtomic(q.expectedOut, outDecimals);
         checkAmountCap(collateral, ctx.config.maxTradeAtomic, "trade", "MOLPHA_MARKET_MAX_TRADE_USDC");
       }
@@ -737,7 +744,7 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
       try {
         const side = checkRound(m, signed, ctx.now());
         const roundFields = { side, value: signed.payload.value, roundTimestampMs: String(signed.payload.timestamp), attestation: signed };
-        const tx = await buildResolve(ctx.connection, ctx.config.resolverProgram, s.wallet, m.binding.market, signed);
+        const tx = await buildResolve(ctx.connection, ctx.config.resolverProgram, s.wallet, m.binding.market, signed, { molphaProgram: ctx.config.molphaProgram });
         const done = await finish(ctx, s, dryRun, "resolve_market", tx, { ...base, side });
         return { ...done, ...base, ...extra, ...roundFields };
       } catch (error) {

@@ -42,7 +42,8 @@ Errors come back as `{ code, message, details? }`.
 
 ## Signing modes
 
-- **Local:** with `OWNER_KEYPAIR` set, write tools sign with that key and send. Caps apply.
+- **Local:** with `OWNER_KEYPAIR` set, write tools sign with that key and send. Caps apply, so a local
+  trade refuses a market whose collateral is not `MOLPHA_MARKETS_COLLATERAL_MINT` (`collateral_mismatch`).
 - **Unsigned:** pass `owner` (any other wallet), or run without `OWNER_KEYPAIR`. The tool simulates
   and returns `unsigned.transaction` (base64 wire bytes), its `signers` and `expiresAt`. Sign it with
   that wallet and pass it to `send_market_transaction` within 90 seconds. The server only sends

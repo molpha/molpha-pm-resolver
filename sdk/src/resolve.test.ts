@@ -30,6 +30,21 @@ test("buildResolve reads the named registry and gives the cranker's v0 transacti
   assert.equal(tx.version, 0);
 });
 
+test("buildResolve derives the registry under the Molpha program it is given", async () => {
+  const round = hlRounds().rounds[0]!.attestation;
+  const molphaProgram = web3.Keypair.generate().publicKey;
+  const asked: string[] = [];
+  const fake = fakeConnection({
+    getAccountInfo: async (k: web3.PublicKey) => (asked.push(k.toBase58()), { data: registryV5(), owner: web3.SystemProgram.programId, lamports: 1, executable: false }),
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
+  });
+  const tx = await buildResolve(fake, resolverProgram(conn).programId, GOLDEN_CRANKER, marketPda(1000n), round, { molphaProgram });
+  const custom = registryPda(round.payload.registryVersion, molphaProgram).toBase58();
+  assert.notEqual(custom, registryPda(round.payload.registryVersion).toBase58());
+  assert.deepEqual(asked, [custom]);
+  assert.equal(tx.registry, custom);
+});
+
 test("preflight on the HL rounds: the 1m source's value against a binding of it", () => {
   const hl = hlRounds();
   const src = hlCandleClose("SOL", "1m", hl.candleStartMs);
