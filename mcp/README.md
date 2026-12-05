@@ -30,12 +30,17 @@ The one template today, `hl.candle.close@1`, settles on the close of one Hyperli
 | `list_market_templates` | no | Templates, limits, deployment, this server's signer, caps and dry-run lock |
 | `list_markets` | no | Bound markets with status, YES price, rule, close and resolvable-from times, `pinned` |
 | `describe_market` | no | One market: rule, source document, quorum to resolve, prices, resolution, a wallet's position |
+| `preview_market` | no | The same parameters as `create_market`, compiled and checked: the exact spec, the series' latest closed value (free gateway preview), existing markets on the same candle and rule, and the cost (simulated SOL, liquidity, round price at resolve time) |
 | `quote_market_trade` | no | Expected output and fee for a buy or sell |
-| `create_market` | yes | Template parameters (`coin`, `interval`, `closesAt`, `op`, `threshold`) plus optional `liquidityUsdc`; one v1 transaction binds the source, creates the market and seeds liquidity |
+| `create_market` | yes | Template parameters (`coin`, `interval`, `closesAt`, `op`, `threshold`) plus optional `liquidityUsdc`; one v1 transaction binds the source, creates the market and seeds liquidity. Refuses a duplicate (`duplicate_market`) unless `allowDuplicate` |
 | `trade_market` | yes | Buy or sell YES/NO with a slippage bound (`maxSlippageBps`, default 100) |
 | `resolve_market` | yes | Settle with a Molpha round: pass `attestation`, or let the server preview the source for free, pay one x402 round and send `resolve` |
 | `redeem_market` | yes | Claim the winning side after resolution, or burn YES+NO pairs before it |
 | `send_market_transaction` | yes | Send a transaction a write tool returned unsigned, after the wallet signed it |
+
+An agent creating a market for a person: `preview_market`, show the spec, value and cost, ask
+anything ambiguous (which candle, which time zone), then `create_market` once they confirm. The model
+only fills template parameters; the source, the rule and the times are compiled by code.
 
 Every write tool takes `dryRun: true`: it builds and simulates, and signs, sends and pays nothing.
 Errors come back as `{ code, message, details? }`.

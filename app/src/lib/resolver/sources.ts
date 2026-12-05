@@ -35,3 +35,39 @@ export function hlCandleClose(coin: string, interval: HlInterval, startMs: numbe
     output: { type: "int256", decimals: 4 },
   });
 }
+
+export interface PinCheck {
+  pinned: boolean;
+  /** Why the market is not shown as pinned (empty when pinned). */
+  issues: string[];
+}
+
+/**
+ * Whether a binding's stored source is exactly an `hlCandleClose` source (re-derived byte for byte
+ * from the coin, interval and start it names) and the market fits it. Mirrors `checkBinding` in
+ * `@molpha/pm-markets`: a market created outside this app can bind any source, and only a re-derived
+ * template shows the value is fixed to one point in time.
+ */
+export function checkPinned(b: { preimage: Uint8Array; endTs: number; valueKind: string; voidValues: Uint8Array[] }): PinCheck {
+  let closesAt: number | null = null;
+  try {
+    const text = new TextDecoder().decode(b.preimage);
+    const doc = JSON.parse(text) as { inputs?: { r?: { read?: { body?: { text?: string } } } } };
+    const req = (JSON.parse(doc.inputs?.r?.read?.body?.text ?? "") as { req?: { coin?: unknown; interval?: unknown; startTime?: unknown } }).req;
+    const interval = req?.interval as HlInterval;
+    if (typeof req?.coin === "string" && interval in HL_INTERVAL_MS && typeof req.startTime === "number") {
+      const again = hlCandleClose(req.coin, interval, req.startTime);
+      if (again.bytes.length === b.preimage.length && again.bytes.every((x, i) => x === b.preimage[i])) {
+        closesAt = (req.startTime + HL_INTERVAL_MS[interval]) / 1000;
+      }
+    }
+  } catch {
+    // not JSON, or not this template: unvetted
+  }
+  if (closesAt === null) return { pinned: false, issues: ["The source is not a known template, so nothing shows it reads one fixed point in time."] };
+  const issues: string[] = [];
+  if (b.endTs > closesAt) issues.push("Trading closes after the candle does: the outcome is known while trading is open.");
+  if (b.valueKind !== "int256") issues.push(`The binding reads the value as ${b.valueKind}; the template signs int256.`);
+  if (b.voidValues.length > 0) issues.push("The binding has void values the template never signs.");
+  return { pinned: issues.length === 0, issues };
+}

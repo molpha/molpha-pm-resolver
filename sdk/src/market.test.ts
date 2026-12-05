@@ -4,7 +4,7 @@ import { web3 } from "@anchor-lang/core";
 import { createKeyPairFromBytes, getAddressFromPublicKey, signBytes } from "@solana/kit";
 import { buildCreateMarket, createMarketV1Message, V1_MAX_TRANSACTION_SIZE } from "./market.js";
 import { resolverProgram } from "./programs.js";
-import { candleStartOf, nextCandleStart, templateMarketSpec } from "./spec.js";
+import { candleStartOf, lastClosedCandleStart, nextCandleStart, templateMarketSpec } from "./spec.js";
 import { checkBinding } from "./templates.js";
 import { GOLDEN_CREATOR, GOLDEN_FALLBACK, GOLDEN_MINT, goldenSpec, ixJson, readJson } from "./test-fixtures.js";
 import { allSignaturesValid, decodeWire, signedWire } from "./tx.js";
@@ -80,3 +80,11 @@ test("template specs refuse what the program or pm-AMM would", () => {
   // The 10:00 candle closes at 11:00; at 10:56:40 that is under the 10-minute lead.
   assert.throws(() => templateMarketSpec({ ...ok, candleStartMs: Math.floor(NOW / 3600) * 3_600_000 }, NOW + 1800), /closing at least 10 minutes/);
 });
+
+test("lastClosedCandleStart is the candle that closed at or before now", () => {
+  const h = 3_600_000;
+  assert.equal(lastClosedCandleStart("1h", 10 * h), 9 * h, "on the boundary, the candle that just closed");
+  assert.equal(lastClosedCandleStart("1h", 10 * h + 1), 9 * h);
+  assert.equal(lastClosedCandleStart("1d", 3 * 24 * h + 5), 2 * 24 * h);
+});
+

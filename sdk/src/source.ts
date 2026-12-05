@@ -34,12 +34,12 @@ export function bindingWarnings(b: Pick<BindingView, "valueKind" | "voidValues">
 export type SourcePreview = { ok: true; display: string; encoded: string } | { ok: false; reason: string };
 
 /**
- * The gateway's free dry run of the source (no nodes, nothing signed): whether a paid round would get a
+ * The gateway's free dry run of a source (no nodes, nothing signed): whether a paid round would get a
  * conclusive value now. A candle that has not closed, an inconclusive policy, or a void value is caught
- * here, before paying. `encoded` is the 32-byte value, `0x` hex.
+ * here, before paying. `encoded` is the 32-byte value, `0x` hex. `sourceBytes` is the canonical document.
  */
-export async function previewBoundSource(gatewayUrl: string, b: Pick<BindingView, "preimage" | "voidValues">): Promise<SourcePreview> {
-  const source = JSON.parse(new TextDecoder().decode(b.preimage)) as unknown;
+export async function previewSource(gatewayUrl: string, sourceBytes: Uint8Array, voidValues: Uint8Array[] = []): Promise<SourcePreview> {
+  const source = JSON.parse(new TextDecoder().decode(sourceBytes)) as unknown;
   const r = await http(gatewayUrl.replace(/\/+$/, ""), "/v1/source/preview", { body: { source } });
   if (r.status !== 200) return { ok: false, reason: `the gateway's source preview answered HTTP ${r.status}: ${errorText(r)}` };
   const d = asRecord(asRecord(r.body)?.data) ?? {};
@@ -49,6 +49,10 @@ export async function previewBoundSource(gatewayUrl: string, b: Pick<BindingView
   const v = asRecord(d.value);
   if (!v || typeof v.encoded !== "string") return { ok: false, reason: "the source preview returned no value" };
   const enc = v.encoded.replace(/^0x/, "").toLowerCase();
-  if (b.voidValues.some((w) => bytesToHex(w) === enc)) return { ok: false, reason: "the preview value is one of the binding's void values" };
+  if (voidValues.some((w) => bytesToHex(w) === enc)) return { ok: false, reason: "the preview value is one of the binding's void values" };
   return { ok: true, display: String(v.display ?? ""), encoded: `0x${enc}` };
 }
+
+/** `previewSource` on a binding's preimage, refusing its void values. */
+export const previewBoundSource = (gatewayUrl: string, b: Pick<BindingView, "preimage" | "voidValues">): Promise<SourcePreview> =>
+  previewSource(gatewayUrl, b.preimage, b.voidValues);

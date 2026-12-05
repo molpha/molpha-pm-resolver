@@ -62,6 +62,35 @@ Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`
 (`.keeper-state.json`), `CU_LIMIT`, `CU_PRICE_MICROLAMPORTS`. Flags: `--once`, `--dry-run`,
 `--market=<pubkey>`.
 
+## Adversarial demo
+
+`pnpm adversarial --market=<pubkey>` shows the program, not the keeper, refusing genuine Molpha
+rounds that do not fit an unresolved market. It sends `resolve` with two attestations:
+
+| Case | Round | Expected error | Cost |
+| --- | --- | --- | --- |
+| Wrong source | The HL SOL 1m fixture (`fixtures/hl_sol_1m_rounds.json`), a real registry v5 round of another source | `WrongSource` | Free |
+| Below `min_signatures` | A round on the market's own source, bought at `min_signatures - 1` | `BelowMinSignatures` | One x402 round |
+
+Devnet sells no round below `ProtocolConfig.min_signers` (3), so the second case needs a market
+created with `--min-signatures 4` or more (devnet registry v5 has 5 nodes). Both errors come before
+the time and signature checks in `resolve`, so neither waits for `observe_after`. The below-min round
+itself needs the market's candle to have closed (the source refuses an open candle): `--pay` previews
+the source for free first and pays nothing if the preview fails.
+
+- With no flags, both are simulated only.
+- `--send` lands each failing transaction with preflight skipped and prints its explorer link with
+  the error read back from the on-chain logs. It costs the transaction fees only.
+- `--pay` buys the below-min round. It also needs `CONFIRM_SPEND=1` and a price within
+  `MAX_ROUND_USDC`.
+
+The command never sends a transaction that simulates clean. It then checks that the market is still
+unresolved, and exits non-zero if a case got the wrong error.
+
+```bash
+KEYPAIR_PATH=~/keys/cranker.json CONFIRM_SPEND=1 pnpm adversarial --market=<pubkey> --send --pay
+```
+
 ## IDLs and versions
 
 `@molpha/pm-markets` vendors the IDLs in `sdk/src/idl/`: the resolver's (from `anchor build`; a

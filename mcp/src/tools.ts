@@ -11,8 +11,10 @@ import {
   evaluateRule,
   fromBase64,
   HL_INTERVAL_MS,
+  hlCandleClose,
+  checkBinding,
   keypairMessageSigner,
-  listMarkets,
+  lastClosedCandleStart,
   MARKET_INTERVALS,
   MAX_HORIZON_SECS,
   MIN_FALLBACK_DELAY_SECS,
@@ -24,6 +26,7 @@ import {
   planX402Round,
   PM_AMM_PROGRAM_ID,
   previewBoundSource,
+  previewSource,
   quoteTrade,
   quoteX402Round,
   readPosition,
@@ -38,6 +41,7 @@ import {
   type MarketSummary,
   type UnsignedTransaction,
 } from "@molpha/pm-markets";
+import { formatInt256Decimal, hexToBytes } from "@molpha/sdk";
 import { z } from "zod";
 import {
   asUsdcAtomic,
@@ -313,7 +317,7 @@ function registerListMarkets(server: McpServer, ctx: Context): void {
     },
     toolHandler(listOutput, async (args: { status?: MarketSummary["status"]; pinnedOnly?: boolean; limit?: number }) => {
       await checkDeployment(ctx);
-      const all = await listMarkets(ctx.connection, ctx.config.resolverProgram, ctx.now());
+      const all = await ctx.listMarkets(ctx.connection, ctx.config.resolverProgram, ctx.now());
       const picked = all.filter((m) => (!args.status || m.status === args.status) && (!args.pinnedOnly || m.pinned));
       return { resolverProgram: ctx.config.resolverProgram.toBase58(), count: picked.length, markets: picked.slice(0, args.limit ?? 50) };
     }),
@@ -539,22 +543,33 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
     {
       title: "Create a prediction market from a template",
       description:
-        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a Hyperliquid perp (`coin`), a candle (`interval`, `closesAt`) and a rule (`op`, `threshold`). The template builds the source with the candle's start time inside it, so the market settles on that one candle's close and cannot be left unpinned. Trading stops when the candle closes; anyone can settle it from a minute later with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
+        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a Hyperliquid perp (`coin`), a candle (`interval`, `closesAt`) and a rule (`op`, `threshold`). The template builds the source with the candle's start time inside it, so the market settles on that one candle's close and cannot be left unpinned. Trading stops when the candle closes; anyone can settle it from a minute later with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Collateral to deposit as liquidity in the same transaction, e.g. "50". Default none.'),
+        allowDuplicate: z.boolean().optional().describe("Create even if a market with the same candle and rule exists (duplicate_market otherwise). Default false: trade the existing one instead."),
         owner: ownerInput,
         dryRun: dryRunInput,
       },
       outputSchema: createOutput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    toolHandler(createOutput, async (args: CreateArgs & { liquidityUsdc?: string; owner?: string; dryRun?: boolean }) => {
+    toolHandler(createOutput, async (args: CreateArgs & { liquidityUsdc?: string; allowDuplicate?: boolean; owner?: string; dryRun?: boolean }) => {
       await checkDeployment(ctx);
       const s = signingFor(ctx, args.owner);
       const dryRun = dryRunOf(ctx, args.dryRun);
       const nowSecs = ctx.now();
       const spec = specFor(args, s.wallet, ctx.config.collateralMint, nowSecs);
+      if (!args.allowDuplicate) {
+        const dupes = await duplicatesOf(ctx, spec);
+        if (dupes.length > 0) {
+          throw new MarketError(
+            "duplicate_market",
+            `A market on the same candle and rule exists (${dupes[0]!.market}): trade it instead of splitting liquidity, or pass allowDuplicate: true.`,
+            { duplicates: dupes },
+          );
+        }
+      }
       const decimals = await mintDecimals(ctx.connection, ctx.config.collateralMint);
       const liquidity = args.liquidityUsdc ? toAtomic(args.liquidityUsdc, decimals, "liquidityUsdc") : 0n;
       if (s.mode === "local") {
@@ -581,6 +596,115 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
       };
       const done = await finish(ctx, s, dryRun, "create_market", tx, summary, () => checkCreateCap(ctx, true));
       return { ...done, ...summary, createsToday: createsToday() };
+    }),
+  );
+}
+
+
+/** Bound markets on the same source (so the same candle) with the same rule: a new one would split liquidity. */
+async function duplicatesOf(ctx: Context, spec: ReturnType<typeof specFor>) {
+  const sourceId = Buffer.from(spec.source.id).toString("hex");
+  const threshold = formatInt256Decimal(spec.threshold, 4);
+  const all = await ctx.listMarkets(ctx.connection, ctx.config.resolverProgram, ctx.now());
+  return all
+    .filter((m) => m.sourceId.replace(/^0x/, "") === sourceId && m.ruleOp === spec.ruleOp && m.threshold === threshold)
+    .map((m) => ({ market: m.market, name: m.name, status: m.status, yesPrice: m.yesPrice, pinned: m.pinned }));
+}
+
+const previewOutput = z.object({
+  name: z.string(),
+  rule: z.string(),
+  template: z.string(),
+  templateParams: z.record(z.unknown()),
+  sourceId: z.string(),
+  source: z.record(z.unknown()).describe("The source document the market binds: what a resolving round fetches."),
+  closesAt: z.string(),
+  resolvableFrom: z.string(),
+  fallbackAfter: z.string(),
+  fallbackResolver: z.string().nullable().describe("Default: the creating wallet (null when none is known yet)."),
+  minSignatures: z.number().int(),
+  currentValue: z
+    .object({ ok: z.boolean(), candleClosedAt: z.string(), display: z.string().optional(), reason: z.string().optional() })
+    .describe("The latest closed candle of the same coin and interval, read through the gateway for free (the market's own candle has not closed yet)."),
+  duplicates: z.array(z.object({ market: z.string(), name: z.string(), status: z.string(), yesPrice: z.number(), pinned: z.boolean() })),
+  cost: z.object({
+    wallet: z.string().nullable(),
+    solLamports: z.string().nullable().describe("What the create transaction takes from the wallet, simulated (fee and rent; liquidity is collateral, below)."),
+    solNote: z.string().optional(),
+    liquidityUsdc: z.string(),
+    resolveRoundUsdc: z.string().nullable().describe("One x402 round at the market's quorum, paid at resolve time by whoever resolves."),
+  }),
+});
+
+function registerPreviewMarket(server: McpServer, ctx: Context): void {
+  server.registerTool(
+    "preview_market",
+    {
+      title: "Preview a market before creating it",
+      description:
+        "Compile template parameters (the same as create_market) into the exact market spec and check it, without signing or paying: name, rule, the bound source and its times; the current value of that series (the latest closed candle, through the gateway's free preview) so the person can judge the threshold; existing markets on the same candle and rule (create_market refuses those); and the cost: SOL the create transaction takes (simulated for `owner` or this server's signer), the liquidity, and the round price at resolve time. Show this to the person and get their confirmation before create_market. Read only.",
+      inputSchema: {
+        ...createInputs,
+        liquidityUsdc: z.string().optional().describe('Liquidity to include in the cost, e.g. "50". Default none.'),
+        owner: z.string().optional().describe("Wallet to simulate the cost for. Default: this server's signer."),
+      },
+      outputSchema: previewOutput,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    toolHandler(previewOutput, async (args: CreateArgs & { liquidityUsdc?: string; owner?: string }) => {
+      await checkDeployment(ctx);
+      const wallet = args.owner ? pubkey(args.owner, "owner") : (ctx.signer?.publicKey ?? null);
+      const nowSecs = ctx.now();
+      // No wallet yet: compile with a placeholder creator (the fallback defaults to it), reported as null.
+      const spec = specFor(args, wallet ?? ctx.config.resolverProgram, ctx.config.collateralMint, nowSecs);
+      const decimals = await mintDecimals(ctx.connection, ctx.config.collateralMint);
+      const liquidity = args.liquidityUsdc ? toAtomic(args.liquidityUsdc, decimals, "liquidityUsdc") : 0n;
+      const coin = args.coin.trim().toUpperCase();
+
+      const lastStart = lastClosedCandleStart(args.interval, nowSecs * 1000);
+      const latest = hlCandleClose(coin, args.interval, lastStart);
+      const pv = await previewSource(ctx.config.gatewayUrl, latest.bytes);
+      const currentValue = {
+        candleClosedAt: iso((lastStart + HL_INTERVAL_MS[args.interval]) / 1000),
+        ...(pv.ok ? { ok: true, display: pv.display } : { ok: false, reason: pv.reason }),
+      };
+
+      const [duplicates, round] = await Promise.all([
+        duplicatesOf(ctx, spec),
+        planX402Round(x402Context(ctx), spec.source, spec.minSignatures).then(
+          (p) => fromAtomic(p.priceAtomic, 6),
+          () => null,
+        ),
+      ]);
+
+      let solLamports: string | null = null;
+      let solNote: string | undefined;
+      if (!wallet) {
+        solNote = "Pass `owner` (or run with OWNER_KEYPAIR) to simulate the SOL cost.";
+      } else {
+        const { blockhash, lastValidBlockHeight } = await ctx.connection.getLatestBlockhash("confirmed");
+        const tx = await buildCreateMarket(ctx.connection, ctx.config.resolverProgram, wallet, spec, { blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, liquidity);
+        const [before, sim] = await Promise.all([ctx.connection.getBalance(wallet, "confirmed"), simulateWire(ctx.connection, tx.unsignedWire, false, [wallet.toBase58()])]);
+        if (sim.ok && sim.lamportsAfter) solLamports = String(before - sim.lamportsAfter[0]!);
+        else solNote = `The create transaction does not simulate for this wallet: ${JSON.stringify(sim.error ?? null)} ${sim.logs.slice(-2).join(" | ")}`.trim();
+      }
+
+      return {
+        name: spec.name,
+        rule: `value ${RULE_SYMBOL[args.op]} ${args.threshold.trim()}`,
+        template: TEMPLATE_ID,
+        templateParams: { coin, interval: args.interval, candleStartMs: spec.endTs * 1000 - HL_INTERVAL_MS[args.interval] },
+        sourceId: `0x${Buffer.from(spec.source.id).toString("hex")}`,
+        source: JSON.parse(new TextDecoder().decode(spec.source.bytes)) as Record<string, unknown>,
+        closesAt: iso(spec.endTs),
+        resolvableFrom: iso(spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS),
+        fallbackAfter: iso(spec.fallbackAfter ?? (spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS) + MIN_FALLBACK_DELAY_SECS),
+        fallbackResolver: wallet || args.fallbackResolver ? spec.fallbackResolver.toBase58() : null,
+        minSignatures: spec.minSignatures,
+        currentValue,
+        duplicates,
+        cost: { wallet: wallet?.toBase58() ?? null, solLamports, ...(solNote ? { solNote } : {}), liquidityUsdc: fromAtomic(liquidity, decimals), resolveRoundUsdc: round },
+      };
     }),
   );
 }
@@ -661,6 +785,7 @@ const resolveOutput = z.object({
   roundPriceUsdc: z.string().optional().describe("What the x402 round costs (or would cost)."),
   side: z.enum(["yes", "no"]).optional().describe("The side the signed round settles."),
   value: z.string().optional().describe("The signed value, hex."),
+  valueDisplay: z.string().optional().describe("The signed value in the template's units, e.g. 62.11."),
   roundTimestampMs: z.string().optional(),
   payment: z
     .object({ amountUsdc: z.string(), payerSignature: z.string(), receipt: z.record(z.unknown()).optional(), roundId: z.string().optional() })
@@ -743,7 +868,9 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
       const signed = attestation;
       try {
         const side = checkRound(m, signed, ctx.now());
-        const roundFields = { side, value: signed.payload.value, roundTimestampMs: String(signed.payload.timestamp), attestation: signed };
+        const decimals = checkBinding(m.binding).match?.decimals;
+        const valueDisplay = decimals === undefined ? undefined : formatInt256Decimal(hexToBytes(signed.payload.value), decimals);
+        const roundFields = { side, value: signed.payload.value, ...(valueDisplay ? { valueDisplay } : {}), roundTimestampMs: String(signed.payload.timestamp), attestation: signed };
         const tx = await buildResolve(ctx.connection, ctx.config.resolverProgram, s.wallet, m.binding.market, signed, { molphaProgram: ctx.config.molphaProgram });
         const done = await finish(ctx, s, dryRun, "resolve_market", tx, { ...base, side });
         return { ...done, ...base, ...extra, ...roundFields };
@@ -830,6 +957,7 @@ function registerSendMarketTransaction(server: McpServer, ctx: Context): void {
 export const TOOL_NAMES = [
   "list_market_templates",
   "list_markets",
+  "preview_market",
   "describe_market",
   "quote_market_trade",
   "create_market",
@@ -842,6 +970,7 @@ export const TOOL_NAMES = [
 export function registerTools(server: McpServer, ctx: Context): void {
   registerListMarketTemplates(server, ctx);
   registerListMarkets(server, ctx);
+  registerPreviewMarket(server, ctx);
   registerDescribeMarket(server, ctx);
   registerQuoteMarketTrade(server, ctx);
   registerCreateMarket(server, ctx);

@@ -14,6 +14,7 @@ import {
   templateMarketSpec,
   type BindingView,
   type MarketAccount,
+  type MarketSummary,
 } from "@molpha/pm-markets";
 import { loadConfig } from "./config.js";
 import { createContext, DEVNET_GENESIS, type Context, type LoadedMarket } from "./markets.js";
@@ -74,6 +75,7 @@ export async function fakeConnection(rec: Recorded, genesis = DEVNET_GENESIS, mo
     getMultipleAccountsInfo: async (keys: web3.PublicKey[]) => keys.map(() => null),
     getLatestBlockhash: async () => ({ blockhash: BLOCKHASH, lastValidBlockHeight: 1_000 }),
     getBlockHeight: async () => 10,
+    getBalance: async () => 1_000_000_000,
     sendRawTransaction: async (wire: Uint8Array) => {
       rec.sent.push(Uint8Array.from(wire));
       return `sig-${rec.sent.length}`;
@@ -91,7 +93,10 @@ export function stubFetch(rec: Recorded, preview: unknown = { value: { encoded: 
     const u = String(url);
     if (u.startsWith("http://rpc.test")) {
       rec.rpc.push({ method: String(body.method), params: body.params as unknown[] });
-      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { err: null, logs: ["Program log: ok"], unitsConsumed: 171_000 } } }));
+      // Asked for account post-state (preview_market's cost): the wallet ends 0.031 SOL lighter.
+      const wantsAccounts = Boolean((body.params as Array<{ accounts?: unknown }> | undefined)?.[1]?.accounts);
+      const accounts = wantsAccounts ? { accounts: [{ lamports: 969_000_000 }] } : {};
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { err: null, logs: ["Program log: ok"], unitsConsumed: 171_000, ...accounts } } }));
     }
     rec.gateway.push({ path: new URL(u).pathname, body });
     return new Response(JSON.stringify({ data: preview }), { status: 200 });
@@ -109,6 +114,8 @@ export interface Harness {
   close(): Promise<void>;
   /** The market `readMarket` returns (null: not found). */
   market: LoadedMarket | null;
+  /** What `listMarkets` returns (duplicate checks, list_markets). */
+  markets: MarketSummary[];
 }
 
 export async function harness(env: Record<string, string> = {}, opts: { genesis?: string; now?: number } = {}): Promise<Harness> {
@@ -125,6 +132,7 @@ export async function harness(env: Record<string, string> = {}, opts: { genesis?
     ctx,
     rec,
     market: null,
+    markets: [],
     async call(name, args) {
       const r = await client.callTool({ name, arguments: args });
       const text = (r.content as Array<{ text: string }>)[0]!.text;
@@ -138,6 +146,7 @@ export async function harness(env: Record<string, string> = {}, opts: { genesis?
     },
   };
   ctx.readMarket = (async () => h.market) as Context["readMarket"];
+  ctx.listMarkets = (async () => h.markets) as Context["listMarkets"];
   const server = createServer(ctx);
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });

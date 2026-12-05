@@ -27,6 +27,7 @@ import { bindingFieldsFromSource } from "@/lib/resolver/market";
 import { HL_INTERVAL_MS, type HlInterval } from "@/lib/resolver/sources";
 import { v1Signer } from "@/lib/resolver/v1-signer";
 import type { RuleOp } from "@/lib/resolver/programs";
+import type { ComposeResult, MarketDraft } from "@/lib/resolver/compose";
 
 const COINS = ["SOL", "BTC", "ETH"];
 const OPS: RuleOp[] = ["gt", "gte", "lt", "lte"];
@@ -81,8 +82,20 @@ export default function CreateMarketPage() {
   const len = HL_INTERVAL_MS[interval];
   const candleChoices = useMemo(() => {
     const first = nextCandleStart(interval);
-    return Array.from({ length: 8 }, (_, i) => first + i * len);
-  }, [interval, len]);
+    const next = Array.from({ length: 8 }, (_, i) => first + i * len);
+    // A drafted candle further out than the next eight stays selectable.
+    return next.includes(candleStartMs) || candleStartMs < first ? next : [...next, candleStartMs];
+  }, [interval, len, candleStartMs]);
+
+  const applyDraft = (d: MarketDraft) => {
+    setCoin(d.coin);
+    setIntervalValue(d.interval);
+    setCandleStartMs(d.candleStartMs);
+    setOp(d.op);
+    setThreshold(d.threshold);
+    setName("");
+    setSimResult(null);
+  };
 
   const form: CreateForm = {
     coin,
@@ -177,6 +190,8 @@ export default function CreateMarketPage() {
                 the signed value after the close; the program checks it against the rule below.
               </p>
             </div>
+
+            <DescribeBox onDraft={applyDraft} />
 
             <Field label="ASSET">
               <div className="flex gap-[6px] flex-wrap">
@@ -359,3 +374,70 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+
+/** "Describe a market": Claude picks the template parameters; the form below shows what goes on chain. */
+function DescribeBox({ onDraft }: { onDraft: (d: MarketDraft) => void }) {
+  const status = useQuery<{ enabled: boolean; maxChars: number }>({
+    queryKey: ["compose-status"],
+    queryFn: async () => (await fetch("/api/compose")).json(),
+    staleTime: Infinity,
+  });
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: "ask" | "no" | "ok"; text: string } | null>(null);
+  if (!status.data?.enabled) return null;
+
+  const draft = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await fetch("/api/compose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const out = (await res.json()) as ComposeResult | { error: string };
+      if ("error" in out) setNote({ tone: "no", text: out.error });
+      else if (out.kind === "question") setNote({ tone: "ask", text: out.ask });
+      else if (out.kind === "unsupported") setNote({ tone: "no", text: out.reason });
+      else {
+        onDraft(out.draft);
+        setNote({ tone: "ok", text: "Filled the form below. Check the candle and the rule before you create." });
+      }
+    } catch {
+      setNote({ tone: "no", text: "Could not reach the draft service; fill the form by hand." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="border border-line-2 rounded-lg p-[12px] space-y-[8px]">
+      <div className="text-caption">DESCRIBE A MARKET</div>
+      <textarea
+        className="w-full bg-transparent border border-line-2 focus:border-muted rounded-lg px-[12px] py-[9px] text-[13px] text-text-hi outline-none resize-none"
+        rows={2}
+        maxLength={status.data.maxChars}
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void draft();
+        }}
+        placeholder="Will SOL close above 63 at 18:00 UTC today?"
+      />
+      <div className="flex items-center gap-[8px]">
+        <Button variant="secondary" disabled={!question.trim() || busy} onClick={() => void draft()}>
+          {busy ? "Drafting…" : "Draft"}
+        </Button>
+        <span className="text-[10px] text-muted font-mono">
+          Claude picks the template parameters; the source and rule are compiled below.
+        </span>
+      </div>
+      {note && (
+        <p className={`text-[12px] font-mono leading-[1.5] ${note.tone === "no" ? "text-no" : note.tone === "ok" ? "text-yes" : "text-text-hi"}`}>
+          {note.text}
+        </p>
+      )}
+    </div>
+  );
+}
