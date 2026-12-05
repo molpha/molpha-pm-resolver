@@ -8,10 +8,18 @@ import {
   HL_FUNDING,
   HL_INTERVAL_MS,
   HL_OPEN_INTEREST,
+  LIVE_CHAINS,
   OVERNIGHT_RATES,
+  SKY_PRODUCTS,
+  SKY_SAVINGS,
   TEMPLATES,
   TENORS,
+  TOKEN_SUPPLY,
+  supplyToken,
+  supplyTokens,
   type BlsSeries,
+  type LiveChain,
+  type SkyProduct,
   type Tenor,
 } from "@/lib/resolver/catalog/rules";
 import { FAMILY_LABEL, TEMPLATE_LABEL } from "@/lib/resolver/catalog-ui";
@@ -43,6 +51,10 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
   const tag = (k: Parameters<typeof f.agentSet.has>[0]) => f.agentSet.has(k);
   const isCandle = t === HL_CANDLE_CLOSE;
   const isOi = t === HL_OPEN_INTEREST;
+  const isSupply = t === TOKEN_SUPPLY;
+  const isSky = t === SKY_SAVINGS;
+  // An Ethereum round reads the finalized block 20 minutes before it: the window opens 20 minutes after the hour.
+  const lagMin = isSky || (isSupply && f.fields.chain === "ethereum") ? LIVE_CHAINS.ethereum.lagSecs / 60 : 0;
   const hh = (h: string, plusMin = 0) => `${h.slice(11)}:${String(plusMin).padStart(2, "0")}`;
   return (
     <div className="space-y-[14px]">
@@ -81,7 +93,7 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
         <p className="text-[12px] text-text-dim leading-[1.5]">{f.info.description}</p>
       </Step>
 
-      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which payment" : isOi ? "Which hour" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
+      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which payment" : isOi || isSupply || isSky ? "Which hour" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
         {(isCandle || t === HL_FUNDING || isOi) && (
           <Field label="ASSET" tag={tag("coin")}>
             <div className="flex gap-[6px] flex-wrap">
@@ -134,6 +146,61 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
             />
             <p className="text-[10px] text-muted font-mono mt-[4px]">
               Read once, within 2 minutes after the hour. Trading closes a minute before. If nobody resolves it in those 2 minutes, only the fallback resolver can, a day later.
+            </p>
+          </Field>
+        )}
+
+        {isSupply && (
+          <Field label="TOKEN" tag={tag("chain") || tag("token")}>
+            <div className="flex gap-[6px] mb-[8px]">
+              {(Object.keys(LIVE_CHAINS) as LiveChain[]).map((c) => (
+                <button
+                  key={c}
+                  className={seg(f.fields.chain === c)}
+                  onClick={() => {
+                    f.set({ chain: c, token: supplyTokens(c).includes(f.fields.token) ? f.fields.token : supplyTokens(c)[0]! });
+                    f.setThreshold("");
+                  }}
+                >
+                  {LIVE_CHAINS[c].label}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-[6px] flex-wrap">
+              {supplyTokens(f.fields.chain).map((x) => (
+                <button key={x} className={seg(f.fields.token === x)} onClick={() => { f.set({ token: x }); f.setThreshold(""); }}>
+                  {x}
+                </button>
+              ))}
+            </div>
+            {supplyTokens(f.fields.chain).includes(f.fields.token) && supplyToken(f.fields.chain, f.fields.token).holderBurn && (
+              <p className="text-[10px] text-muted font-mono mt-[4px]">
+                Any {f.fields.token} holder can burn their own tokens, after trading closes too. With the supply just above the threshold, whoever wins below it can burn the difference to cross it (at the cost of what they burn).
+              </p>
+            )}
+          </Field>
+        )}
+
+        {isSky && (
+          <Field label="PRODUCT" tag={tag("product")}>
+            <div className="flex gap-[6px] flex-wrap">
+              {(Object.keys(SKY_PRODUCTS) as SkyProduct[]).map((x) => (
+                <button key={x} className={seg(f.fields.product === x)} onClick={() => { f.set({ product: x }); f.setThreshold(""); }}>
+                  {SKY_PRODUCTS[x].label}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
+
+        {(isSupply || isSky) && (
+          <Field label="VALUE AT (UTC)" tag={tag("hour")}>
+            <TimeSelect choice={f.choices.hours} onChange={(v) => f.set({ hour: v })} label={(h) => `${h.replace("T", " ")}:00 UTC · trading closes ${f.closesLabel({ hour: h })}`} />
+            <p className="text-[10px] text-muted font-mono mt-[4px]">
+              {lagMin
+                ? `Ethereum is read at its finalized block ${lagMin} minutes before each round, so the 2-minute window opens ${lagMin} minutes after the hour and reads the value at the hour.`
+                : "Read once, within 2 minutes after the hour (the median of the nodes' reads)."}{" "}
+              Trading closes a minute before the hour. If nobody resolves in the window, only the fallback resolver can, a day later.
             </p>
           </Field>
         )}
@@ -218,7 +285,7 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
             value={f.threshold}
             onChange={(e) => f.setThreshold(e.target.value)}
             inputMode="decimal"
-            placeholder={isCandle ? "price" : f.info.value.unit}
+            placeholder={isCandle ? "price" : f.value.unit}
             aria-label="Threshold"
           />
         </div>
@@ -229,8 +296,10 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
               ? `${f.fields.coin} funding now: ${f.funding[f.fields.coin]} per hour (Hyperliquid, the next payment so far). `
               : isOi && f.openInterest?.[f.fields.coin]
                 ? `${f.fields.coin} open interest now: ${Number(f.openInterest[f.fields.coin]).toLocaleString("en-US")} ${f.fields.coin} (Hyperliquid). `
-                : ""}
-          In {f.info.value.unit}, at most {f.info.value.decimals} decimal{f.info.value.decimals === 1 ? "" : "s"}.
+                : f.chainNow
+                  ? `Now: ${isSky ? `${f.chainNow} (${(Number(f.chainNow) * 100).toFixed(2)}%)` : `${Number(f.chainNow).toLocaleString("en-US")} ${f.fields.token}`}${lagMin ? `, at the finalized block ~${lagMin} min ago` : ""} (Molpha preview). `
+                  : ""}
+          In {f.value.unit}{isSky ? " (0.0375 is 3.75%)" : ""}, at most {f.value.decimals} decimal{f.value.decimals === 1 ? "" : "s"}.
         </p>
       </Step>
 

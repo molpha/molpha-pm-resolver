@@ -22,10 +22,10 @@ test("every template's next data point can open now and is labelled", () => {
 
 test("every example's fields open now and its threshold fits the template", () => {
   for (const t of TEMPLATES) {
-    const m = exampleMarket(t.id, now, { mids: { SOL: "63.27" }, openInterest: { BTC: "31234.56" } })!;
+    const m = exampleMarket(t.id, now, { mids: { SOL: "63.27" }, openInterest: { BTC: "31234.56" }, solanaUsdcSupply: "7992712009.008366", susdsApy: "0.038" })!;
     assert.equal(m.params.template, t.id);
     checkOpenable(m.params, now);
-    checkThreshold(t.id, m.threshold);
+    checkThreshold(m.params, m.threshold);
   }
   // Without a live price the candle example leaves the threshold to the form.
   assert.equal(exampleMarket("hl.candle.close@1", now)!.threshold, "");
@@ -36,6 +36,9 @@ test("examples use the live mid when there is one", () => {
   assert.match(exampleQuestion("hl.candle.close@1", now, { mids: { SOL: "63.27" } })!, /above 63\.5 at 11:00 UTC/);
   assert.match(exampleQuestion("hl.candle.close@1", now)!, /higher than now/);
   assert.match(exampleQuestion("hl.openInterest@1", now, { openInterest: { BTC: "31234.56" } })!, /BTC open interest on Hyperliquid be above 31,000 BTC at \d\d:00 UTC/);
+  assert.match(exampleQuestion("token.supply@1", now, { solanaUsdcSupply: "7992712009.008366" })!, /USDC supply on Solana be above 8\.0 billion at 00:00 UTC Dec \d+/);
+  assert.match(exampleQuestion("sky.savingsRate@1", now, { susdsApy: "0.038" })!, /Sky Savings Rate \(sUSDS\) be at least 3\.75% APY/);
+  assert.match(nextLabel(nextDataPoint("token.supply@1", now)), /USDC on Solana at 00:00 UTC/);
 });
 
 test("quick replies come from the calendar and only for dated templates", () => {

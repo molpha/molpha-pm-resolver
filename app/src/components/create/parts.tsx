@@ -69,7 +69,7 @@ export function OnChainRows({ f, compact = false }: { f: CreateFormState; compac
         {!compact && (
           <>
             <MetaRow label="Template" value={p.params.template} />
-            <MetaRow label="Value" value={`${p.valueKind}, ${f.info.value.decimals} decimals`} />
+            <MetaRow label="Value" value={`${p.valueKind}, ${f.value.decimals} decimals`} />
             <MetaRow label="Min signatures" value={f.minSignatures} />
             <MetaRow label="Void values" value={String(p.voidCount)} />
             <MetaRow label="Source id" value={<span title={bytesToHex(p.spec.source.id)}>{bytesToHex(p.spec.source.id).slice(0, 12)}…</span>} />

@@ -44,7 +44,10 @@ byte, that `solana-message` computes the same v1 size, and that the transaction 
 Canonical sources from the Molpha Data catalog (molpha-data `af109f4`, `catalog.Builder.Build`
 with no chain access) for the templates the resolver shares with it: `perp.hyperliquid.funding`
 (settled hour), `macro.bls` (`access=keyless`), `rates.fomcTarget`, `treasury.parYield` and
-`rates.reference`, and `perp.hyperliquid.openInterest` (BTC, ETH, SOL; same commit). Each case gives the catalog parameters, the resolver template parameters that
+`rates.reference`, `perp.hyperliquid.openInterest` (BTC, ETH, SOL; same commit), `token.supply`
+(Solana USDC, USDT, PYUSD; Ethereum USDC, USDT, USDS, USDe) and `savings.sky` (Ethereum susds and
+sdai, field apy), both also at `af109f4`, built with a resolver that answered each token's decimals
+(checked on mainnet 2026-12-05: 6, except USDS and USDe at 18). Each case gives the catalog parameters, the resolver template parameters that
 must build the same bytes, the canonical JSON and the source id. `sdk/src/catalog.test.ts` and the
 app's catalog test build every case and compare. To regenerate, build each case with the catalog's
 `Registry.Get` + `Builder.Build` and write `Source.Canonical` and `Source.ID`.
@@ -53,6 +56,7 @@ Every case was previewed on `gateway.molpha.io` on 2026-12-05 and read a value. 
 (`treasury.parYield`) failed with "csv has no header row" on the first request for a new date and
 read fine on every request after it.
 
-The open-interest source has no time in it, so its cases carry an `hour` that only the binding
-uses (`observe_after`): the tests pass that hour to `recognizeSource`. Those three cases were not
-previewed on a gateway.
+The live sources (open interest, supply, Sky) have no time in them, so their cases carry an `hour`
+that only the binding uses (`observe_after`, plus 20 minutes for Ethereum reads): the tests pass
+that to `recognizeSource`. The three open-interest cases were not previewed on a gateway; the nine
+supply and Sky cases were, on `gateway.molpha.io` 2026-12-05, and each read a value.

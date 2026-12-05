@@ -5,9 +5,10 @@
  * `resolve` accepts rounds from `observe_after` up to `observe_before` (0: no end). A source that reads
  * a live value with no end would let a cranker pay for rounds until one lands on the side it wants.
  * Dated templates read one fixed data point in exact mode, named inside the source document, so it is
- * part of the source id and every round signs the same value. The live template (open interest) names
- * no time: its markets share one source per coin and are pinned by the binding's 2-minute window, so
- * `recognizeSource` needs the binding's `observe_after` to say which hour it reads.
+ * part of the source id and every round signs the same value. Live templates (open interest, stablecoin
+ * supply, the Sky savings rate) name no time: their markets share one source per coin, token or product
+ * and are pinned by the binding's 2-minute window, so `recognizeSource` needs the binding's
+ * `observe_after` to say which hour it reads.
  *
  * Except `bls.cpiYoy`, each builds the same bytes as the Molpha Data catalog template it names
  * (molpha-data `catalog/`), so a market shares its source id with that feed;
@@ -29,14 +30,20 @@ import {
   HL_INTERVAL_MS,
   HL_OI_COINS,
   HL_OPEN_INTEREST,
+  LIVE_CHAINS,
   OVERNIGHT_RATE,
+  SKY_PRODUCTS,
+  SKY_SAVINGS,
+  SUPPLY_TOKENS,
+  TOKEN_SUPPLY,
+  supplyToken,
   TREASURY_YIELD,
   dataPointTimes,
   dateMs,
   fomcEffectiveDate,
   FOMC_MEETINGS,
   normalizeParams,
-  templateInfo,
+  valueOf,
   type BlsSeries,
   type HlInterval,
   type TemplateId,
@@ -63,6 +70,9 @@ export function hlCandleClose(coin: string, interval: HlInterval, startMs: numbe
   const p = normalizeParams({ template: HL_CANDLE_CLOSE, coin, interval, candleStartMs: startMs });
   return buildSource(p);
 }
+
+/** Molpha Data's "final" Ethereum read: the finalized block at the round's time minus the lag. */
+const ETHEREUM_FINAL = { mode: "finalized", lagMs: String(LIVE_CHAINS.ethereum.lagSecs * 1000) } as const;
 
 const hlPost = (body: string, fields: Record<string, string>) =>
   sx.httpInput({ url: HL_INFO_URL, method: "POST", body: { contentType: "application/json", text: body }, decode: sx.jsonDecode(fields) });
@@ -123,6 +133,38 @@ export function buildSource(params: TemplateParams): ParsedSource {
         transform: sx.num(sx.ref("r.openInterest"), "dec"),
         output: { type: "int256", decimals: 18 },
         aggregation: { maxDeviationBps: "25", maxAgeMs: "10000" },
+      });
+    }
+    case TOKEN_SUPPLY: {
+      // Catalog token.supply at the "final" profile, its decimals written in as Molpha Data does. Solana:
+      // the mint's supply in tolerance mode (nodes read a few slots apart; the median is signed). Ethereum:
+      // totalSupply() in exact mode at the finalized block the round's timestamp pins.
+      const t = supplyToken(p.chain, p.token);
+      if (p.chain === "solana") {
+        return defineSource({
+          inputs: { token: sx.svmTokenSupply({ chain: LIVE_CHAINS.solana.caip2, mint: t.address, commitment: "finalized", maxAgeMs: "60000" }) },
+          transform: sx.shift(sx.ref("token.amount"), -t.decimals),
+          output: { type: "int256", decimals: t.decimals },
+          aggregation: { maxDeviationBps: "10", maxAgeMs: "10000" },
+        });
+      }
+      return defineSource({
+        inputs: { token: sx.evmCall({ chain: LIVE_CHAINS.ethereum.caip2, to: t.address, sig: "totalSupply()", args: [], finality: ETHEREUM_FINAL, decode: sx.abiDecode(["uint256"], { supply: "0" }) }) },
+        transform: sx.shift(sx.ref("token.supply"), -t.decimals),
+        output: { type: "uint256", decimals: t.decimals },
+      });
+    }
+    case SKY_SAVINGS: {
+      // Catalog savings.sky (field apy) on Ethereum: rate^31,536,000 - 1 from the per-second ray, in exact
+      // mode at the finalized block the round's timestamp pins.
+      const sp = SKY_PRODUCTS[p.product];
+      const rate = sx.shift(sx.ref("rate.v"), -27);
+      const year = sx.pow(sx.pow(rate, sx.cst("31536"), { scale: 27, round: "down" }), sx.cst("1000"), { scale: 27, round: "down" });
+      return defineSource({
+        inputs: { rate: sx.evmCall({ chain: LIVE_CHAINS.ethereum.caip2, to: sp.to, sig: sp.sig, args: [], finality: ETHEREUM_FINAL, decode: sx.abiDecode(["uint256"], { v: "0" }) }) },
+        assert: [sx.gte(sx.ref("rate.v"), sx.cst("1000000000000000000000000000"))],
+        transform: sx.rescale(sx.sub(year, sx.cst("1")), { scale: 18, round: "halfEven" }),
+        output: { type: "uint256", decimals: 18 },
       });
     }
     case BLS_VALUE: {
@@ -197,11 +239,18 @@ export function buildSource(params: TemplateParams): ParsedSource {
 // --- Recognition ---------------------------------------------------------------------------------
 
 interface DocShape {
-  inputs?: Record<string, { read?: { url?: unknown; body?: { text?: unknown } | null }; decode?: { fields?: Record<string, { path?: unknown; col?: unknown; row?: { match?: { eq?: unknown } | null } }> } }>;
+  inputs?: Record<string, { kind?: unknown; chain?: unknown; read?: { url?: unknown; body?: { text?: unknown } | null; method?: unknown; mint?: unknown; to?: unknown }; decode?: { fields?: Record<string, { path?: unknown; col?: unknown; row?: { match?: { eq?: unknown } | null } }> } }>;
 }
 
 /** The parameters a source names, if it has a template's shape; `recognizeSource` then rebuilds and compares. */
 function guessParams(doc: DocShape, observeAfter?: number): Record<string, unknown> | null {
+  const chainRead = guessChainRead(doc);
+  if (chainRead) {
+    // Live: the hour is the binding's observe_after less the read's lag, which must be on the hour.
+    const lag = LIVE_CHAINS[chainRead.chain].lagSecs;
+    if (observeAfter === undefined || (observeAfter - lag) % 3600 !== 0) return null;
+    return { ...chainRead.params, hour: new Date((observeAfter - lag) * 1000).toISOString().slice(0, 13) };
+  }
   const r = doc.inputs?.r;
   const url = typeof r?.read?.url === "string" ? r.read.url : "";
   const fields = r?.decode?.fields ?? {};
@@ -246,6 +295,25 @@ function guessParams(doc: DocShape, observeAfter?: number): Record<string, unkno
   return null;
 }
 
+/** A supply or Sky savings read, by the token or contract it names; the hour comes from the binding. */
+function guessChainRead(doc: DocShape): { chain: keyof typeof LIVE_CHAINS; params: Record<string, unknown> } | null {
+  const token = doc.inputs?.token;
+  if (token?.kind === "svm" && token.chain === LIVE_CHAINS.solana.caip2 && token.read?.method === "tokenSupply") {
+    const hit = Object.entries(SUPPLY_TOKENS.solana).find(([, t]) => t.address === token.read?.mint)?.[0];
+    return hit ? { chain: "solana", params: { template: TOKEN_SUPPLY, chain: "solana", token: hit } } : null;
+  }
+  if (token?.kind === "evm" && token.chain === LIVE_CHAINS.ethereum.caip2) {
+    const hit = Object.entries(SUPPLY_TOKENS.ethereum).find(([, t]) => t.address === token.read?.to)?.[0];
+    return hit ? { chain: "ethereum", params: { template: TOKEN_SUPPLY, chain: "ethereum", token: hit } } : null;
+  }
+  const rate = doc.inputs?.rate;
+  if (rate?.kind === "evm" && rate.chain === LIVE_CHAINS.ethereum.caip2) {
+    const hit = Object.entries(SKY_PRODUCTS).find(([, sp]) => sp.to === rate.read?.to)?.[0];
+    return hit ? { chain: "ethereum", params: { template: SKY_SAVINGS, product: hit } } : null;
+  }
+  return null;
+}
+
 export interface TemplateMatch {
   template: TemplateId;
   params: TemplateParams;
@@ -270,7 +338,7 @@ export function recognizeSource(preimage: Uint8Array, observeAfter?: number): Te
     const params = normalizeParams(raw);
     if (!sameBytes(buildSource(params).bytes, preimage)) return null;
     const { closesAt, readyAt, windowSecs } = dataPointTimes(params);
-    return { template: params.template, params, closesAt, readyAt, decimals: templateInfo(params.template).value.decimals, ...(windowSecs ? { windowSecs } : {}) };
+    return { template: params.template, params, closesAt, readyAt, decimals: valueOf(params).decimals, ...(windowSecs ? { windowSecs } : {}) };
   } catch {
     return null;
   }

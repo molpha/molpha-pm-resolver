@@ -174,6 +174,150 @@
    },
    "sourceId": "251802578f2fa791a1299def8ee0cc273b46acad49b96e5b7e886c5819d9b0a1",
    "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"25\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[{\"args\":[{\"ref\":\"r.name\"},{\"str\":\"SOL\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"name\":{\"path\":\"$[0].universe[5].name\"},\"openInterest\":{\"path\":\"$[1][5].openInterest\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"metaAndAssetCtxs\\\"}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.openInterest\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "finality": "final",
+    "token": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "solana",
+    "token": "USDC",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "66e11374504fdedcdf13c406ebc673caababdc493b26d83d74a4a0a0bb9f7a8a",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"10\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\",\"commitment\":\"finalized\",\"decode\":null,\"kind\":\"svm\",\"maxAgeMs\":\"60000\",\"read\":{\"method\":\"tokenSupply\",\"mint\":\"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"token.amount\"}],\"n\":\"-6\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "finality": "final",
+    "token": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "solana",
+    "token": "USDT",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "d4383fffbcf410dc2223daaa6a7f56e87c0caf27e6cfcdd3e81067cb0f772788",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"10\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\",\"commitment\":\"finalized\",\"decode\":null,\"kind\":\"svm\",\"maxAgeMs\":\"60000\",\"read\":{\"method\":\"tokenSupply\",\"mint\":\"Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"token.amount\"}],\"n\":\"-6\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    "finality": "final",
+    "token": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "solana",
+    "token": "PYUSD",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "f41a32e5cf45dd3295faa0edf4878655d876ff8763c85c921aaade94c4d51f93",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"10\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\",\"commitment\":\"finalized\",\"decode\":null,\"kind\":\"svm\",\"maxAgeMs\":\"60000\",\"read\":{\"method\":\"tokenSupply\",\"mint\":\"2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"token.amount\"}],\"n\":\"-6\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "finality": "final",
+    "token": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "ethereum",
+    "token": "USDC",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "86a196b149fc8f4dc8c53a17d195ddba7910c2a585e7db4e325bebf5456c7547",
+   "canonical": "{\"aggregation\":null,\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"supply\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"totalSupply()\",\"to\":\"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"ref\":\"token.supply\"}],\"n\":\"-6\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "finality": "final",
+    "token": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "ethereum",
+    "token": "USDT",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "2e16ea72cce1bdc8d09708d0bb99b8a987fdeba2002ded49a455e0b40eaf4385",
+   "canonical": "{\"aggregation\":null,\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"supply\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"totalSupply()\",\"to\":\"0xdac17f958d2ee523a2206206994597c13d831ec7\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"ref\":\"token.supply\"}],\"n\":\"-6\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "finality": "final",
+    "token": "0xdc035d45d973e3ec169d2276ddab16f1e407384f"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "ethereum",
+    "token": "USDS",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "ccc1ab98c658e6e82e867c69b6ee88b4f4ecca8ecb84cb6a682d65ecc62450f9",
+   "canonical": "{\"aggregation\":null,\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"supply\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"totalSupply()\",\"to\":\"0xdc035d45d973e3ec169d2276ddab16f1e407384f\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"ref\":\"token.supply\"}],\"n\":\"-18\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "token.supply@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "finality": "final",
+    "token": "0x4c9edd5852cd905f086c759e8383e09bff1e68b3"
+   },
+   "params": {
+    "template": "token.supply@1",
+    "chain": "ethereum",
+    "token": "USDe",
+    "hour": "2026-12-31T00"
+   },
+   "sourceId": "f79715cc56c826813cdf4b85a4c3ccdf1f172dd323bb1587bfff98b0cc82173d",
+   "canonical": "{\"aggregation\":null,\"assert\":[],\"inputs\":{\"token\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"supply\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"totalSupply()\",\"to\":\"0x4c9edd5852cd905f086c759e8383e09bff1e68b3\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"ref\":\"token.supply\"}],\"n\":\"-18\",\"op\":\"shift\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "savings.sky@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "field": "apy",
+    "finality": "final",
+    "product": "susds"
+   },
+   "params": {
+    "template": "sky.savingsRate@1",
+    "product": "susds",
+    "hour": "2027-01-01T00"
+   },
+   "sourceId": "15d815e63d9b637f63f867a3bbef79b68a9b272543363a3511d74e29a2be1d90",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"rate.v\"},{\"const\":\"1000000000000000000000000000\"}],\"op\":\"gte\"}],\"inputs\":{\"rate\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"v\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"ssr()\",\"to\":\"0xa3931d71877c0e7a3148cb7eb4463524fec27fbd\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"args\":[{\"args\":[{\"args\":[{\"args\":[{\"ref\":\"rate.v\"}],\"n\":\"-27\",\"op\":\"shift\"},{\"const\":\"31536\"}],\"op\":\"pow\",\"round\":\"down\",\"scale\":\"27\"},{\"const\":\"1000\"}],\"op\":\"pow\",\"round\":\"down\",\"scale\":\"27\"},{\"const\":\"1\"}],\"op\":\"sub\"}],\"op\":\"rescale\",\"round\":\"halfEven\",\"scale\":\"18\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "savings.sky@1",
+   "catalogParams": {
+    "chain": "eip155:1",
+    "field": "apy",
+    "finality": "final",
+    "product": "sdai"
+   },
+   "params": {
+    "template": "sky.savingsRate@1",
+    "product": "sdai",
+    "hour": "2027-01-01T00"
+   },
+   "sourceId": "e0f6bc6c478b2edf57abf0bfd93801e9afe969da6500e4b828d9b0239050c2ca",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"rate.v\"},{\"const\":\"1000000000000000000000000000\"}],\"op\":\"gte\"}],\"inputs\":{\"rate\":{\"chain\":\"eip155:1\",\"decode\":{\"fields\":{\"v\":{\"pick\":\"0\"}},\"format\":\"abi\",\"types\":[\"uint256\"]},\"finality\":{\"lagMs\":\"1200000\",\"mode\":\"finalized\",\"n\":null},\"kind\":\"evm\",\"read\":{\"args\":[],\"data\":null,\"method\":\"call\",\"sig\":\"dsr()\",\"to\":\"0x197e90f9fad81970ba7976f33cbd77088e5d7cf7\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"uint256\"},\"transform\":{\"args\":[{\"args\":[{\"args\":[{\"args\":[{\"args\":[{\"ref\":\"rate.v\"}],\"n\":\"-27\",\"op\":\"shift\"},{\"const\":\"31536\"}],\"op\":\"pow\",\"round\":\"down\",\"scale\":\"27\"},{\"const\":\"1000\"}],\"op\":\"pow\",\"round\":\"down\",\"scale\":\"27\"},{\"const\":\"1\"}],\"op\":\"sub\"}],\"op\":\"rescale\",\"round\":\"halfEven\",\"scale\":\"18\"},\"v\":\"1\"}"
   }
  ]
 }

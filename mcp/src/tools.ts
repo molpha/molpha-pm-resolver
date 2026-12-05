@@ -483,7 +483,10 @@ export const createInputs = {
     .union([z.number().int(), z.string()])
     .optional()
     .describe("hl.candle.close@1: when the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
-  hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00. hl.openInterest@1: the UTC hour the open interest is read at; trading closes a minute before it and a round counts only within 2 minutes after it."),
+  hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00. hl.openInterest@1, token.supply@1, sky.savingsRate@1: the UTC hour the value is read at; trading closes a minute before it and a round counts only within its 2-minute window (from the hour, or 20 minutes after it for Ethereum reads, which see the finalized block 20 minutes back)."),
+  chain: z.enum(["solana", "ethereum"]).optional().describe("token.supply@1: the chain whose supply is read."),
+  token: z.string().optional().describe("token.supply@1: USDC, USDT or PYUSD on solana; USDC, USDT, USDS or USDe on ethereum. Holders can burn every token here except Ethereum USDC and USDT, which lowers the supply even after trading closes."),
+  product: z.enum(["susds", "sdai"]).optional().describe("sky.savingsRate@1: susds (Sky Savings Rate) or sdai (DAI Savings Rate)."),
   series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level), the only series."),
   month: z.string().optional().describe("bls.value@1, bls.cpiYoy@1: the reference month, YYYY-MM (one with a scheduled release, see calendars)."),
   meeting: z.string().optional().describe("fed.target@1: last day of a scheduled FOMC meeting, YYYY-MM-DD (see calendars)."),
@@ -492,7 +495,7 @@ export const createInputs = {
   rate: z.enum(OVERNIGHT_RATES).optional().describe("rates.overnight@1: sofr or effr."),
   date: z.string().optional().describe("treasury.yield@1, rates.overnight@1: the business day, YYYY-MM-DD."),
   op: z.enum(RULE_OPS).describe("gt: value above threshold. gte, lt, lte, eq likewise. YES when the rule holds."),
-  threshold: z.string().describe('Threshold in the template\'s unit with at most its decimals: USD for a candle ("67.16"), a fraction per hour for funding ("0.0000125"), coins for open interest ("30000"), percent for rates and CPI YoY ("2.8"), the index level for CPI-U.'),
+  threshold: z.string().describe('Threshold in the template\'s unit with at most its decimals: USD for a candle ("67.16"), a fraction per hour for funding ("0.0000125"), coins for open interest ("30000"), whole tokens for stablecoin supply ("8000000000"), a fraction for the Sky savings APY ("0.0375" is 3.75%), percent for rates and CPI YoY ("2.8"), the index level for CPI-U.'),
   minSignatures: z.number().int().min(MIN_SIGNATURES_FLOOR).max(64).optional().describe(`Node signatures a resolving round needs. Default ${DEFAULT_MIN_SIGNATURES}.`),
   initialYesPct: z.number().min(1).max(99).optional().describe("Starting YES price in percent. Default 50."),
   name: z.string().optional().describe("Market name, 64 bytes at most. Default e.g. `SOL 1h close above 67.16?` or `CPI YoY, Nov 2026 above 2.8?`."),
@@ -505,6 +508,9 @@ export interface CreateArgs {
   interval?: (typeof MARKET_INTERVALS)[number];
   closesAt?: number | string;
   hour?: string;
+  chain?: "solana" | "ethereum";
+  token?: string;
+  product?: "susds" | "sdai";
   series?: keyof typeof BLS_SERIES;
   month?: string;
   meeting?: string;
@@ -544,8 +550,10 @@ export function specFor(args: CreateArgs, creator: web3.PublicKey, collateralMin
   };
   try {
     if (template !== HL_CANDLE_CLOSE) {
-      const { coin, hour, series, month, meeting, bound, tenor, rate, date } = args;
-      const raw = Object.fromEntries(Object.entries({ template, coin: coin?.trim().toUpperCase(), hour, series, month, meeting, bound, tenor, rate, date }).filter(([, v]) => v !== undefined));
+      const { coin, hour, chain, token, product, series, month, meeting, bound, tenor, rate, date } = args;
+      const raw = Object.fromEntries(
+        Object.entries({ template, coin: coin?.trim().toUpperCase(), hour, chain, token, product, series, month, meeting, bound, tenor, rate, date }).filter(([, v]) => v !== undefined),
+      );
       return templateMarketSpec({ ...terms, params: raw as unknown as TemplateParams }, nowSecs);
     }
     if (!args.coin || !args.interval) throw new MarketError("invalid_input", "hl.candle.close@1 needs coin and interval");
@@ -602,7 +610,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
     {
       title: "Create a prediction market from a template",
       description:
-        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or hourly funding payment, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the funding is paid, a minute before the hour for open interest, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). Open interest is live: a round counts only until resolvableUntil (2 minutes after the hour); after that only the fallback resolver can settle it. One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
+        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or hourly funding payment, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the funding is paid, a minute before the hour for open interest, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). Open interest, stablecoin supply (token.supply@1) and the Sky savings rate (sky.savingsRate@1) are live: a round counts only from resolvableFrom to resolvableUntil (2 minutes; Ethereum reads open 20 minutes after the hour and read the finalized block at the hour); after that only the fallback resolver can settle it. One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Collateral to deposit as liquidity in the same transaction, e.g. "50". Default none.'),

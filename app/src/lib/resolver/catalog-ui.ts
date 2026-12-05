@@ -13,8 +13,12 @@ import {
   HL_FUNDING,
   HL_INTERVAL_MS,
   HL_OPEN_INTEREST,
+  LIVE_CHAINS,
   MIN_LEAD_SECS,
   OVERNIGHT_RATE,
+  SKY_PRODUCTS,
+  SKY_SAVINGS,
+  TOKEN_SUPPLY,
   TREASURY_YIELD,
   checkOpenable,
   dataPointTimes,
@@ -28,6 +32,8 @@ export const TEMPLATE_LABEL: Record<TemplateId, string> = {
   "hl.candle.close@1": "Candle close price",
   "hl.funding@1": "Funding rate",
   "hl.openInterest@1": "Open interest",
+  "token.supply@1": "Stablecoin supply",
+  "sky.savingsRate@1": "Sky savings rate",
   "bls.cpiYoy@1": "CPI inflation, YoY",
   "bls.value@1": "CPI index level",
   "fed.target@1": "Fed funds target",
@@ -36,9 +42,9 @@ export const TEMPLATE_LABEL: Record<TemplateId, string> = {
 };
 
 export const FAMILY_LABEL: Record<TemplateInfo["family"], string> = {
-  crypto: "Crypto · Hyperliquid",
+  crypto: "Crypto · Hyperliquid, on-chain",
   macro: "Macro · BLS",
-  rates: "Rates · Fed, Treasury, NY Fed",
+  rates: "Rates · Fed, Treasury, NY Fed, Sky",
 };
 
 /** One line on what the template takes and how far ahead it can close. */
@@ -46,6 +52,8 @@ export const TEMPLATE_LIMITS: Record<TemplateId, string> = {
   "hl.candle.close@1": "SOL, BTC or ETH · 1h, 4h or 1d candle · closes within 30 days",
   "hl.funding@1": "SOL, BTC or ETH · one hourly payment, as a fraction per hour · within 30 days",
   "hl.openInterest@1": "SOL, BTC or ETH · in coins, read within 2 min after one UTC hour · within 30 days",
+  "token.supply@1": "USDC, USDT, PYUSD on Solana; USDC, USDT, USDS, USDe on Ethereum · whole tokens at one UTC hour · within 400 days",
+  "sky.savingsRate@1": "sUSDS or sDAI APY on Ethereum, as a fraction (0.0375 = 3.75%) · at one UTC hour · within 400 days",
   "bls.cpiYoy@1": "Headline %, 1 decimal · closes 10 min before the 08:30 ET release",
   "bls.value@1": "CPI-U index level, not seasonally adjusted (never revised) · one month",
   "fed.target@1": "Upper or lower bound after a scheduled FOMC meeting",
@@ -103,6 +111,10 @@ export function nextDataPoint(id: TemplateId, nowSecs: number): TemplateParams |
         if (p) return p;
       }
       return null;
+    case TOKEN_SUPPLY:
+      return firstOf(nextMidnights(nowSecs, 3).map((hour) => ({ template: id, chain: "solana", token: "USDC", hour })), nowSecs);
+    case SKY_SAVINGS:
+      return firstOf(nextMidnights(nowSecs, 3).map((hour) => ({ template: id, product: "susds", hour })), nowSecs);
     case BLS_CPI_YOY:
       return firstOf(Object.keys(CPI_RELEASES).map((month) => ({ template: id, month })), nowSecs);
     case BLS_VALUE:
@@ -114,6 +126,12 @@ export function nextDataPoint(id: TemplateId, nowSecs: number): TemplateParams |
     case OVERNIGHT_RATE:
       return firstOf(weekdays(nowSecs, 4, 10).map((date) => ({ template: id, rate: "sofr", date })), nowSecs);
   }
+}
+
+/** The next `n` 00:00 UTC hours (`YYYY-MM-DDTHH`) after now: a slow live value is asked about at a day's start. */
+function nextMidnights(nowSecs: number, n: number): string[] {
+  const day = Math.floor(nowSecs / 86_400) + 1;
+  return Array.from({ length: n }, (_, i) => `${isoDay((day + i) * 86_400_000)}T00`);
 }
 
 function firstOf(raws: Record<string, unknown>[], nowSecs: number): TemplateParams | null {
@@ -136,6 +154,10 @@ export function nextLabel(p: TemplateParams | null): string {
       return `Next: the payment at ${p.hour.slice(11)}:00 UTC`;
     case HL_OPEN_INTEREST:
       return `Next: BTC open interest at ${p.hour.slice(11)}:00 UTC`;
+    case TOKEN_SUPPLY:
+      return `Next: ${p.token} on ${LIVE_CHAINS[p.chain].label} at 00:00 UTC ${shortDay(p.hour.slice(0, 10))}`;
+    case SKY_SAVINGS:
+      return `Next: the rate at 00:00 UTC ${shortDay(p.hour.slice(0, 10))}`;
     case BLS_CPI_YOY:
       return `Next: ${monthName(p.month)} CPI, out ${shortDay(CPI_RELEASES[p.month]!)}`;
     case BLS_VALUE:
@@ -154,6 +176,10 @@ export interface LiveHints {
   mids?: Record<string, string>;
   /** Hyperliquid open interest per perp, in coins. */
   openInterest?: Record<string, string>;
+  /** USDC supply on Solana now, in whole tokens (gateway preview of the example's source). */
+  solanaUsdcSupply?: string;
+  /** sUSDS APY now, as a fraction (gateway preview). */
+  susdsApy?: string;
 }
 
 const roundTo = (x: number, step: number) => Math.round(x / step) * step;
@@ -191,6 +217,25 @@ export function exampleMarket(id: TemplateId, nowSecs: number, live: LiveHints =
         return ex(`Will BTC open interest on Hyperliquid be above ${Number(t).toLocaleString("en-US")} BTC at ${at}?`, "gt", t);
       }
       return ex(`Will BTC open interest on Hyperliquid be higher than now at ${at}?`, "gt", "");
+    }
+    case TOKEN_SUPPLY: {
+      const now = Number(live.solanaUsdcSupply);
+      const on = shortDay(p.hour.slice(0, 10));
+      if (now > 0) {
+        // A round step above the current supply: 100 million USDC.
+        const t = String(Math.ceil(now / 1e8) * 1e8);
+        return ex(`Will USDC supply on Solana be above ${(Number(t) / 1e9).toFixed(1)} billion at 00:00 UTC ${on}?`, "gt", t);
+      }
+      return ex(`Will USDC supply on Solana be higher than now at 00:00 UTC ${on}?`, "gt", "");
+    }
+    case SKY_SAVINGS: {
+      const now = Number(live.susdsApy);
+      const on = shortDay(p.hour.slice(0, 10));
+      if (now > 0) {
+        const t = (Math.round(now * 400) / 400).toFixed(4); // the nearest quarter point
+        return ex(`Will the ${SKY_PRODUCTS.susds.label} be at least ${(Number(t) * 100).toFixed(2)}% APY at 00:00 UTC ${on}?`, "gte", t);
+      }
+      return ex(`Will the ${SKY_PRODUCTS.susds.label} APY be higher than now at 00:00 UTC ${on}?`, "gte", "");
     }
     case BLS_CPI_YOY:
       return ex(`Will ${monthName(p.month)} CPI inflation be at least 3.0%?`, "gte", "3.0");
