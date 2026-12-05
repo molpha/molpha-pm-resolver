@@ -10,6 +10,14 @@ pub struct MarketCreated {
     pub source_id: [u8; 32],
     pub end_ts: i64,
     pub observe_after: i64,
+    /// 0 = no closing window.
+    pub observe_before: i64,
+}
+
+/// `migrate_binding` moved a binding to the current layout (no closing window).
+#[event]
+pub struct BindingMigrated {
+    pub binding: Pubkey,
 }
 
 #[event]

@@ -53,6 +53,8 @@ else
 fi
 cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/sdk/src/idl/molpha_resolver.json" \
   && ok "sdk/src/idl matches target/idl" || fail "sdk/src/idl/molpha_resolver.json differs from target/idl: copy it"
+cmp -s "$ROOT/target/idl/molpha_resolver.json" "$ROOT/app/src/lib/resolver/idl/molpha_resolver.json" \
+  && ok "app/src/lib/resolver/idl matches target/idl" || fail "app/src/lib/resolver/idl/molpha_resolver.json differs from target/idl: copy it"
 if [[ $WITH_TESTS == 1 ]]; then
   (cd "$ROOT" && cargo test --workspace --locked -q >/dev/null 2>&1) && ok "cargo test --workspace" || fail "cargo test --workspace failed"
   (cd "$ROOT/sdk" && pnpm test >/dev/null 2>&1) && ok "package tests" || fail "package tests failed"

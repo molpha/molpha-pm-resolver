@@ -12,6 +12,7 @@ import {
   checkThreshold,
   dataPointTimes,
   etToUnix,
+  hourSecs,
   latestPublished,
   normalizeParams,
   recognizeSource,
@@ -25,17 +26,19 @@ const golden = JSON.parse(readFileSync(new URL("../../fixtures/catalog_golden.js
 const utc = (y: number, mo: number, d: number, h = 0, mi = 0) => Date.UTC(y, mo - 1, d, h, mi) / 1000;
 
 test("each template builds the Molpha Data catalog's bytes for the same data point", () => {
-  assert.ok(golden.cases.length >= 9);
+  assert.ok(golden.cases.length >= 12);
   const seen = new Set<string>();
   for (const c of golden.cases) {
     const src = buildSource(c.params);
     assert.equal(src.canonical, c.canonical, `${c.catalog} ${JSON.stringify(c.params)}`);
     assert.equal(bytesToHex(src.id), c.sourceId);
-    assert.deepEqual(recognizeSource(src.bytes)?.params, c.params);
+    // A live template's source names no time: the binding's observe_after gives the hour.
+    const live = c.params.template === "hl.openInterest@1" ? hourSecs((c.params as { hour: string }).hour) : undefined;
+    assert.deepEqual(recognizeSource(src.bytes, live)?.params, c.params);
     seen.add(c.params.template);
   }
   // Every template but the candle (golden in templates.test.ts) and CPI YoY (not in the catalog).
-  assert.deepEqual([...seen].sort(), ["bls.value@1", "fed.target@1", "hl.funding@1", "rates.overnight@1", "treasury.yield@1"]);
+  assert.deepEqual([...seen].sort(), ["bls.value@1", "fed.target@1", "hl.funding@1", "hl.openInterest@1", "rates.overnight@1", "treasury.yield@1"]);
 });
 
 test("CPI YoY: one request for both years, one rounding, recognised; edits are not", () => {
@@ -125,8 +128,8 @@ test("a spec on any template closes, settles and falls back by the template's ti
   assert.equal(spec.fallbackAfter, utc(2026, 12, 10, 13, 35) + 3 * 86_400);
   assert.equal(spec.name, "CPI YoY, Nov 2026 above 2.8?");
   assert.equal(formatInt256Decimal(spec.threshold, 1), "2.8");
-  assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [] }).pinned, true);
-  const late = checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs + 1, valueKind: "int256", voidValues: [] });
+  assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [], observeAfter: 0, observeBefore: 0 }).pinned, true);
+  const late = checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs + 1, valueKind: "int256", voidValues: [], observeAfter: 0, observeBefore: 0 });
   assert.match(late.issues[0]!, /outcome is known while trading is open/);
   const fund = templateMarketSpec({ ...base, params: { template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }, threshold: "0", op: "lt" }, now);
   assert.equal(fund.observeAfter! - fund.endTs, 120);

@@ -2,10 +2,12 @@
  * The source each template reads, and the check that a stored source is one of them.
  *
  * The resolver program cannot parse a source: it only checks `keccak(preimage) == source_id`, and
- * `resolve` accepts any round at or after `observe_after`. A source that reads a live value would let
- * a cranker pay for rounds until one lands on the side it wants. Every template here reads one fixed
- * data point in exact mode, named inside the source document, so it is part of the source id and
- * every round signs the same value.
+ * `resolve` accepts rounds from `observe_after` up to `observe_before` (0: no end). A source that reads
+ * a live value with no end would let a cranker pay for rounds until one lands on the side it wants.
+ * Dated templates read one fixed data point in exact mode, named inside the source document, so it is
+ * part of the source id and every round signs the same value. The live template (open interest) names
+ * no time: its markets share one source per coin and are pinned by the binding's 2-minute window, so
+ * `recognizeSource` needs the binding's `observe_after` to say which hour it reads.
  *
  * Except `bls.cpiYoy`, each builds the same bytes as the Molpha Data catalog template it names
  * (molpha-data `catalog/`), so a market shares its source id with that feed;
@@ -25,6 +27,8 @@ import {
   HL_CANDLE_CLOSE,
   HL_FUNDING,
   HL_INTERVAL_MS,
+  HL_OI_COINS,
+  HL_OPEN_INTEREST,
   OVERNIGHT_RATE,
   TREASURY_YIELD,
   dataPointTimes,
@@ -109,6 +113,18 @@ export function buildSource(params: TemplateParams): ParsedSource {
         output: { type: "int256", decimals: 18 },
       });
     }
+    case HL_OPEN_INTEREST: {
+      // Catalog perp.hyperliquid.openInterest (core dex): the coin's row of metaAndAssetCtxs, in tolerance
+      // mode (nodes read a few seconds apart; the median is signed). No time: the binding's window pins it.
+      const i = HL_OI_COINS[p.coin];
+      return defineSource({
+        inputs: { r: hlPost(JSON.stringify({ type: "metaAndAssetCtxs" }), { name: `$[0].universe[${i}].name`, openInterest: `$[1][${i}].openInterest` }) },
+        assert: [sx.eq(sx.ref("r.name"), sx.strLit(p.coin))],
+        transform: sx.num(sx.ref("r.openInterest"), "dec"),
+        output: { type: "int256", decimals: 18 },
+        aggregation: { maxDeviationBps: "25", maxAgeMs: "10000" },
+      });
+    }
     case BLS_VALUE: {
       // Catalog macro.bls with access=keyless: the keyed form cannot be previewed, so a keeper could not check it before paying.
       const series = BLS_SERIES[p.series];
@@ -185,7 +201,7 @@ interface DocShape {
 }
 
 /** The parameters a source names, if it has a template's shape; `recognizeSource` then rebuilds and compares. */
-function guessParams(doc: DocShape): Record<string, unknown> | null {
+function guessParams(doc: DocShape, observeAfter?: number): Record<string, unknown> | null {
   const r = doc.inputs?.r;
   const url = typeof r?.read?.url === "string" ? r.read.url : "";
   const fields = r?.decode?.fields ?? {};
@@ -195,6 +211,13 @@ function guessParams(doc: DocShape): Record<string, unknown> | null {
     if (body.type === "candleSnapshot") return { template: HL_CANDLE_CLOSE, coin: body.req?.coin, interval: body.req?.interval, candleStartMs: body.req?.startTime };
     if (body.type === "fundingHistory" && typeof body.startTime === "number") {
       return { template: HL_FUNDING, coin: body.coin, hour: new Date(body.startTime).toISOString().slice(0, 13) };
+    }
+    if (body.type === "metaAndAssetCtxs") {
+      // Live: the hour is the binding's observe_after, which must be on the hour.
+      const i = /^\$\[0\]\.universe\[(\d+)\]\.name$/.exec(path("name"))?.[1];
+      const coin = Object.entries(HL_OI_COINS).find(([, idx]) => String(idx) === i)?.[0];
+      if (!coin || observeAfter === undefined || observeAfter % 3600 !== 0) return null;
+      return { template: HL_OPEN_INTEREST, coin, hour: new Date(observeAfter * 1000).toISOString().slice(0, 13) };
     }
     return null;
   }
@@ -232,17 +255,22 @@ export interface TemplateMatch {
   readyAt: number;
   /** The value's decimals (the threshold and the signed value use them). */
   decimals: number;
+  /** Live templates: the closing window the binding must carry (`observe_before - observe_after`). */
+  windowSecs?: number;
 }
 
-/** The template a stored preimage was built from, or null when it is not byte-identical to one. */
-export function recognizeSource(preimage: Uint8Array): TemplateMatch | null {
+/**
+ * The template a stored preimage was built from, or null when it is not byte-identical to one. A live
+ * template's source names no time: pass the binding's `observe_after` to recognise it.
+ */
+export function recognizeSource(preimage: Uint8Array, observeAfter?: number): TemplateMatch | null {
   try {
-    const raw = guessParams(parseCanonicalSource(preimage).doc as unknown as DocShape);
+    const raw = guessParams(parseCanonicalSource(preimage).doc as unknown as DocShape, observeAfter);
     if (!raw) return null;
     const params = normalizeParams(raw);
     if (!sameBytes(buildSource(params).bytes, preimage)) return null;
-    const { closesAt, readyAt } = dataPointTimes(params);
-    return { template: params.template, params, closesAt, readyAt, decimals: templateInfo(params.template).value.decimals };
+    const { closesAt, readyAt, windowSecs } = dataPointTimes(params);
+    return { template: params.template, params, closesAt, readyAt, decimals: templateInfo(params.template).value.decimals, ...(windowSecs ? { windowSecs } : {}) };
   } catch {
     return null;
   }

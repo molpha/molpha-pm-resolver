@@ -54,7 +54,7 @@ test("a template spec is pinned and closes with its candle", async () => {
   assert.equal(spec.endTs, (start + 3_600_000) / 1000);
   assert.equal(spec.name, "SOL 1h close above 67.16?");
   assert.equal(spec.minSignatures, 3);
-  assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [] }).pinned, true);
+  assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [], observeAfter: 0, observeBefore: 0 }).pinned, true);
   const byClose = templateMarketSpec({ ...base, closesAt: spec.endTs, marketId: 7n }, NOW);
   assert.equal(byClose.source.canonical, spec.source.canonical);
   await buildCreateMarket(conn, resolverProgram(conn).programId, GOLDEN_CREATOR, spec, blockhash);

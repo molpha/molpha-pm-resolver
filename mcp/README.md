@@ -27,6 +27,7 @@ Templates (`template` in `create_market`, default `hl.candle.close@1`; definitio
 |---|---|---|---|
 | `hl.candle.close@1` | One Hyperliquid perp candle's close, USD, 4 decimals | `coin`, `interval` (1h, 4h, 1d), `closesAt` | At the candle's close |
 | `hl.funding@1` | One perp's funding payment at the top of a UTC hour (for the hour before), a fraction per hour, 18 decimals | `coin`, `hour` (the payment time) | At the payment |
+| `hl.openInterest@1` | One perp's open interest read at the top of a UTC hour, in coins, 18 decimals (live: tolerance mode) | `coin` (SOL, BTC, ETH), `hour` (the reading time) | A minute before the hour; a round counts only until 2 minutes after it (`resolvableUntil`) |
 | `bls.value@1` | CPI-U index level (NSA, never revised) for one month, 6 decimals | `series` (cpi), `month` | 10 min before the scheduled 08:30 ET release |
 | `bls.cpiYoy@1` | CPI-U 12-month change for one month, percent, 1 decimal | `month` | 10 min before the scheduled 08:30 ET release |
 | `fed.target@1` | Upper or lower bound of the fed funds target range the day after an FOMC meeting, percent, 5 decimals | `meeting`, `bound` | 10 min before the 14:00 ET statement |
@@ -39,6 +40,11 @@ through 2027) and refuse a month or meeting outside them. `resolvableFrom` is th
 and the fallback resolver waits 3 days past it for these templates (1 day for Hyperliquid). Except
 CPI YoY, each source is byte-identical to the Molpha Data catalog template it names
 (`fixtures/catalog_golden.json`).
+
+Open interest is a live value, so its market has a closing window: `resolve_market` refuses it after
+`resolvableUntil` (`window_closed`), its status turns `closed`, and only the fallback resolver can
+settle it, a day later. Inside the 2-minute window `resolve_market` pays for the round at once
+instead of previewing first. Duplicates are matched on source, hour (`observe_after`) and rule.
 
 ## Tools
 

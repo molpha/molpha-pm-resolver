@@ -547,6 +547,19 @@ pub fn ix_append_preimage(creator: &Pubkey, market_id: u64, chunk: Vec<u8>) -> I
     }
 }
 
+pub fn ix_migrate_binding(payer: &Pubkey, binding: &Pubkey) -> Instruction {
+    Instruction {
+        program_id: molpha_resolver::ID,
+        accounts: molpha_resolver::accounts::MigrateBinding {
+            payer: *payer,
+            binding: *binding,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: molpha_resolver::instruction::MigrateBinding {}.data(),
+    }
+}
+
 pub fn ix_close_binding(creator: &Pubkey, market_id: u64) -> Instruction {
     let p = pdas(market_id);
     Instruction {
@@ -728,6 +741,7 @@ pub fn ecb_binding_args(market_id: u64, now: i64, threshold: [u8; 32]) -> InitBi
         rule_threshold: threshold,
         min_signatures: 3,
         observe_after: end_ts + 60,
+        observe_before: 0,
         fallback_resolver: FALLBACK_KEY,
         fallback_after: end_ts + 60 + 86_400,
         void_values: vec![],

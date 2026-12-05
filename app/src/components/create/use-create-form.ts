@@ -28,7 +28,7 @@ import {
   CPI_RELEASES,
   FOMC_MEETINGS,
   HL_CANDLE_CLOSE,
-  HL_FUNDING,
+  HL_OPEN_INTEREST,
   HL_INTERVAL_MS,
   dataPointTimes,
   normalizeParams,
@@ -79,15 +79,15 @@ export function useHlMids() {
   });
 }
 
-/** Hyperliquid's current funding per perp (the hour in progress). */
-function useHlFunding(enabled: boolean) {
-  return useQuery<Record<string, string>>({
-    queryKey: ["hl-funding"],
-    enabled,
+/** Hyperliquid's current funding (the hour in progress) and open interest (coins) per perp. */
+function useHlCtxs() {
+  return useQuery<{ funding: Record<string, string>; openInterest: Record<string, string> }>({
+    queryKey: ["hl-ctxs"],
     queryFn: async () => {
       const res = await fetch(HL_INFO, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "metaAndAssetCtxs" }) });
-      const [meta, ctxs] = (await res.json()) as [{ universe: { name: string }[] }, { funding: string }[]];
-      return Object.fromEntries(meta.universe.map((u, i) => [u.name, ctxs[i]?.funding ?? ""]));
+      const [meta, ctxs] = (await res.json()) as [{ universe: { name: string }[] }, { funding: string; openInterest: string }[]];
+      const by = (k: "funding" | "openInterest") => Object.fromEntries(meta.universe.map((u, i) => [u.name, ctxs[i]?.[k] ?? ""]));
+      return { funding: by("funding"), openInterest: by("openInterest") };
     },
     refetchInterval: 60_000,
   });
@@ -126,7 +126,7 @@ export function useCreateForm() {
   const [busy, setBusy] = useState<null | "simulate" | "create">(null);
   const [simResult, setSimResult] = useState<{ err: string | null; units: number | null; size: number } | null>(null);
   const [agentSet, setAgentSet] = useState<ReadonlySet<AgentKey>>(new Set());
-  const funding = useHlFunding(template === HL_FUNDING);
+  const ctxs = useHlCtxs();
 
   const untag = (...keys: AgentKey[]) =>
     setAgentSet((s) => {
@@ -179,6 +179,10 @@ export function useCreateForm() {
   useEffect(() => {
     if (mid && !threshold) setThresholdState(Number(mid).toFixed(2));
   }, [mid, threshold]);
+  const oiNow = template === HL_OPEN_INTEREST ? ctxs.data?.openInterest[fields.coin] : undefined;
+  useEffect(() => {
+    if (oiNow && Number(oiNow) > 0 && !threshold) setThresholdState(String(Math.round(Number(oiNow))));
+  }, [oiNow, threshold]);
 
   // Time fields offer what can still open now, and keep an explicit choice that no longer can (see chooseTime).
   const nowMs = Date.now();
@@ -348,7 +352,8 @@ export function useCreateForm() {
     setLiquidity,
     mids: mids.data,
     mid,
-    funding: funding.data,
+    funding: ctxs.data?.funding,
+    openInterest: ctxs.data?.openInterest,
     preview,
     agentSet,
     applyDraft,

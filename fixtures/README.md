@@ -44,7 +44,7 @@ byte, that `solana-message` computes the same v1 size, and that the transaction 
 Canonical sources from the Molpha Data catalog (molpha-data `af109f4`, `catalog.Builder.Build`
 with no chain access) for the templates the resolver shares with it: `perp.hyperliquid.funding`
 (settled hour), `macro.bls` (`access=keyless`), `rates.fomcTarget`, `treasury.parYield` and
-`rates.reference`. Each case gives the catalog parameters, the resolver template parameters that
+`rates.reference`, and `perp.hyperliquid.openInterest` (BTC, ETH, SOL; same commit). Each case gives the catalog parameters, the resolver template parameters that
 must build the same bytes, the canonical JSON and the source id. `sdk/src/catalog.test.ts` and the
 app's catalog test build every case and compare. To regenerate, build each case with the catalog's
 `Registry.Get` + `Builder.Build` and write `Source.Canonical` and `Source.ID`.
@@ -52,3 +52,7 @@ app's catalog test build every case and compare. To regenerate, build each case 
 Every case was previewed on `gateway.molpha.io` on 2026-12-05 and read a value. The H.15 CSV
 (`treasury.parYield`) failed with "csv has no header row" on the first request for a new date and
 read fine on every request after it.
+
+The open-interest source has no time in it, so its cases carry an `hour` that only the binding
+uses (`observe_after`): the tests pass that hour to `recognizeSource`. Those three cases were not
+previewed on a gateway.

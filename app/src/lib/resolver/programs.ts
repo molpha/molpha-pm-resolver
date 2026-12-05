@@ -3,7 +3,7 @@
  * `keeper/idl/`), PDAs, and decoders for `Binding` and the resolver's events.
  */
 import { BorshAccountsCoder, BorshEventCoder, web3, type Idl } from "@anchor-lang/core";
-import { getBase58Decoder } from "@solana/kit";
+import { getBase58Decoder, getBase58Encoder } from "@solana/kit";
 import resolverIdl from "./idl/molpha_resolver.json";
 import pmAmmIdl from "./idl/pm_amm.json";
 
@@ -42,6 +42,8 @@ export type BindingStatus = "ready" | "live" | "writing";
 /** Byte offset of `Binding.status` (`state.rs`), for `getProgramAccounts` filters. */
 export const BINDING_STATUS_OFFSET = 203;
 export const BINDING_STATUS_LIVE = 1;
+/** Fixed bytes before the vectors in the layout without `observe_before` (where that field now sits). */
+export const BINDING_LEGACY_PREFIX = BINDING_STATUS_OFFSET + 3;
 
 export interface BindingView {
   address: string;
@@ -55,9 +57,13 @@ export interface BindingView {
   ruleThreshold: Uint8Array;
   minSignatures: number;
   observeAfter: number;
+  /** Latest round time accepted (inclusive, unix s); 0 = no closing window. */
+  observeBefore: number;
   fallbackResolver: string | null;
   fallbackAfter: number;
   status: BindingStatus;
+  /** Still in the layout before `observe_before`: the program reads it only after `migrate_binding`. */
+  legacy: boolean;
   voidValues: Uint8Array[];
   preimage: Uint8Array;
 }
@@ -66,10 +72,33 @@ const variant = <T extends string>(e: unknown): T => Object.keys(e as object)[0]
 const bytes = (v: unknown) => Uint8Array.from(v as ArrayLike<number>);
 const int = (v: { toString(): string }) => Number(v.toString());
 
+/** End of the two vectors when `prefix` fixed bytes precede them, or null if they do not parse. */
+function vectorsEnd(data: Uint8Array, prefix: number): number | null {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (prefix + 4 > data.length) return null;
+  const at = prefix + 4 + view.getUint32(prefix, true) * 32;
+  if (at + 4 > data.length) return null;
+  return at + 4 + view.getUint32(at, true);
+}
+
+/** Whether `data` is a `Ready`/`Live` binding in the layout before `observe_before` (the program's `legacy_len`). */
+export function isLegacyBinding(data: Uint8Array): boolean {
+  const want = getBase58Encoder().encode(resolverCoder.memcmp("Binding").bytes as string);
+  if (data.length < BINDING_LEGACY_PREFIX || want.some((b, i) => data[i] !== b)) return false;
+  if (data[BINDING_STATUS_OFFSET]! > 1) return false;
+  return vectorsEnd(data, BINDING_LEGACY_PREFIX) === data.length && vectorsEnd(data, BINDING_LEGACY_PREFIX + 8) !== data.length;
+}
+
 export function decodeBinding(address: web3.PublicKey, data: Uint8Array): BindingView {
+  // An account `migrate_binding` has not moved yet reads as the same binding with no window.
+  const legacy = isLegacyBinding(data);
+  // A Buffer, not a plain Uint8Array: Anchor's Borsh layouts call Buffer methods (readUIntLE).
+  const buf = legacy
+    ? Buffer.concat([data.subarray(0, BINDING_LEGACY_PREFIX), Buffer.alloc(8), data.subarray(BINDING_LEGACY_PREFIX)])
+    : Buffer.from(data.buffer, data.byteOffset, data.length);
   // A standalone Anchor coder keeps the IDL's snake_case field names.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const b = resolverCoder.decode("Binding", data as Buffer) as Record<string, any>;
+  const b = resolverCoder.decode("Binding", buf) as Record<string, any>;
   const fallback = b.fallback_resolver as web3.PublicKey;
   return {
     address: address.toBase58(),
@@ -83,9 +112,11 @@ export function decodeBinding(address: web3.PublicKey, data: Uint8Array): Bindin
     ruleThreshold: bytes(b.rule_threshold),
     minSignatures: b.min_signatures,
     observeAfter: int(b.observe_after),
+    observeBefore: int(b.observe_before),
     fallbackResolver: fallback.equals(web3.PublicKey.default) ? null : fallback.toBase58(),
     fallbackAfter: int(b.fallback_after),
     status: variant(b.status),
+    legacy,
     voidValues: (b.void_values as number[][]).map(bytes),
     preimage: bytes(b.source_preimage),
   };

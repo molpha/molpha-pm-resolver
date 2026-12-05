@@ -173,9 +173,26 @@ market (`resolved`, `winning_side`: 1 = Yes, 2 = No).
 2. `scripts/deploy/deploy.sh --yes`: same program ID, and program data auto-extends.
 3. `scripts/deploy/verify.sh`.
 
-**Account layout.** `Binding` has no version field and no migration. An upgrade that changes its
-layout (offsets 72 and 203 are pinned by tests and the keeper filter) breaks every existing
-binding. Before such a change, resolve or close the existing markets, or add a migration.
+**Account layout.** `Binding` has no version field. Offsets 72 (`source_id`) and 203 (`status`) are
+pinned by tests and the keeper's filter; a change that moves them breaks every existing binding.
+A change after them needs a migration instruction, as `observe_before` had:
+
+### Migrating bindings to `observe_before` (2026-12)
+
+`observe_before` (the closing window) sits after `auth_bump`, so bindings written before it are 8
+bytes short and no longer deserialize: `resolve`, `fallback_resolve` and `claim_creator_fees` fail
+on them with `AccountDidNotDeserialize` until they are migrated. The app and the keeper still read
+them (as no window) in the meantime; the keeper skips them and logs `run pnpm migrate`.
+
+1. Upgrade as above (steps 1-3), then copy the new IDL to `sdk/src/idl/` and
+   `app/src/lib/resolver/idl/` (preflight checks both) and run `anchor idl upgrade`.
+2. From `keeper/`, with the same env as the keeper (`SOLANA_RPC_URL`, `KEYPAIR_PATH`,
+   `RESOLVER_PROGRAM_ID`): `pnpm migrate` lists the old-layout bindings and simulates
+   `migrate_binding` on each; `pnpm migrate --yes` sends them. The payer covers 8 bytes of rent per
+   binding (about 0.00006 SOL). `migrate_binding` is permissionless and refuses an account that is
+   not exactly an old `Ready`/`Live` binding (`NotLegacyBinding`), so running it twice is harmless.
+3. Run `pnpm migrate` again: it should list none. Open a few old market pages in the app.
+4. Restart the keeper.
 
 **Rollback.** Redeploy the `.so` from the previous tag. Keep the binary and its sha256 per tag.
 

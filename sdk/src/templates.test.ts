@@ -73,7 +73,7 @@ test("a source that is not byte-identical to a template is not recognised", () =
 test("checkBinding: pinned only when trading stops by the close and the value fields are the template's", () => {
   const src = hlCandleClose("SOL", "1h", START);
   const closesAt = (START + H) / 1000;
-  const b = { preimage: src.bytes, endTs: closesAt, valueKind: "int256" as const, voidValues: [] as Uint8Array[] };
+  const b = { preimage: src.bytes, endTs: closesAt, valueKind: "int256" as const, voidValues: [] as Uint8Array[], observeAfter: 0, observeBefore: 0 };
   assert.equal(checkBinding(b).pinned, true);
   assert.equal(checkBinding({ ...b, endTs: closesAt - 600 }).pinned, true, "closing early is fine");
   const late = checkBinding({ ...b, endTs: closesAt + 1 });

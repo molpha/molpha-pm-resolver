@@ -97,6 +97,10 @@ pub fn resolve(
         ResolverError::ObservedTooEarly
     );
     require!(
+        binding.observe_before == 0 || round_secs <= binding.observe_before,
+        ResolverError::ObservedTooLate
+    );
+    require!(
         round_secs <= now.saturating_add(MAX_FUTURE_DRIFT_SECS),
         ResolverError::TimestampInFuture
     );

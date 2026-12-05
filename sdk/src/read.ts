@@ -15,7 +15,8 @@ const ATA_PROGRAM_ID = new web3.PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNs
 const ataOf = (owner: web3.PublicKey, mint: web3.PublicKey) =>
   web3.PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()], ATA_PROGRAM_ID)[0];
 
-export type MarketStatus = "trading" | "settling" | "resolvable" | "resolved";
+/** `closed`: unresolved, and its closing window has passed: only the fallback resolver can settle it. */
+export type MarketStatus = "trading" | "settling" | "resolvable" | "closed" | "resolved";
 
 export interface MarketSummary {
   market: string;
@@ -33,6 +34,8 @@ export interface MarketSummary {
   endTs: number;
   /** A round must be signed at or after this to resolve, unix s. */
   observeAfter: number;
+  /** ...and at or before this; 0 = no closing window. */
+  observeBefore: number;
   /** The fallback resolver may settle either side from this time, unix s. */
   fallbackAfter: number;
   fallbackResolver: string | null;
@@ -56,7 +59,15 @@ export function summarize(binding: BindingView, m: MarketAccount, nowSecs: numbe
   const check: MarketCheck = checkBinding(binding);
   const decimals = check.match?.decimals ?? 0;
   const threshold = binding.valueKind === "int256" ? formatInt256Decimal(binding.ruleThreshold, decimals) : bytesToHex(binding.ruleThreshold);
-  const status: MarketStatus = m.resolved ? "resolved" : nowSecs < binding.endTs ? "trading" : nowSecs < binding.observeAfter ? "settling" : "resolvable";
+  const status: MarketStatus = m.resolved
+    ? "resolved"
+    : nowSecs < binding.endTs
+      ? "trading"
+      : nowSecs < binding.observeAfter
+        ? "settling"
+        : binding.observeBefore && nowSecs > binding.observeBefore
+          ? "closed"
+          : "resolvable";
   return {
     market: binding.market.toBase58(),
     marketId: binding.marketId.toString(),
@@ -69,6 +80,7 @@ export function summarize(binding: BindingView, m: MarketAccount, nowSecs: numbe
     yesPrice: yesPrice(m, nowSecs),
     endTs: binding.endTs,
     observeAfter: binding.observeAfter,
+    observeBefore: binding.observeBefore,
     fallbackAfter: binding.fallbackAfter,
     fallbackResolver: binding.fallbackResolver?.toBase58() ?? null,
     collateralMint: m.collateralMint.toBase58(),

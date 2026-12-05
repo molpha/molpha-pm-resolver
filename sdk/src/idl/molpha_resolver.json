@@ -725,6 +725,41 @@
       ]
     },
     {
+      "name": "migrate_binding",
+      "docs": [
+        "Anyone: move a binding created before `observe_before` to the current layout (no window)."
+      ],
+      "discriminator": [
+        66,
+        204,
+        50,
+        83,
+        188,
+        71,
+        203,
+        204
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "binding",
+          "docs": [
+            "layout does not deserialize as `Binding`."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "resolve",
       "docs": [
         "Anyone: resolve the market from a valid attestation of its bound source."
@@ -844,6 +879,19 @@
     }
   ],
   "events": [
+    {
+      "name": "BindingMigrated",
+      "discriminator": [
+        45,
+        220,
+        138,
+        86,
+        120,
+        9,
+        186,
+        118
+      ]
+    },
     {
       "name": "FallbackResolved",
       "discriminator": [
@@ -989,6 +1037,21 @@
       "code": 6020,
       "name": "AlreadyResolved",
       "msg": "market already resolved"
+    },
+    {
+      "code": 6021,
+      "name": "ObservedTooLate",
+      "msg": "round observed after observe_before"
+    },
+    {
+      "code": 6022,
+      "name": "BadWindow",
+      "msg": "observe_before must be 0 or 30 s to 1 h after observe_after"
+    },
+    {
+      "code": 6023,
+      "name": "NotLegacyBinding",
+      "msg": "not a binding in the layout before observe_before"
     }
   ],
   "types": [
@@ -1199,6 +1262,15 @@
             "type": "u8"
           },
           {
+            "name": "observe_before",
+            "docs": [
+              "Latest round time (unix seconds, inclusive) accepted; 0 = no closing window. Set for live",
+              "sources, which read whatever the value is at round time: only a round inside",
+              "`[observe_after, observe_before]` counts. After the status, so the memcmp offsets stay put."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "void_values",
             "docs": [
               "Signed values that are policy fallbacks, never results."
@@ -1218,6 +1290,21 @@
               "Canonical Molpha source bytes; `keccak256(source_preimage) == source_id`."
             ],
             "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BindingMigrated",
+      "docs": [
+        "`migrate_binding` moved a binding to the current layout (no closing window)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "binding",
+            "type": "pubkey"
           }
         ]
       }
@@ -1383,6 +1470,14 @@
           },
           {
             "name": "observe_after",
+            "type": "i64"
+          },
+          {
+            "name": "observe_before",
+            "docs": [
+              "Latest round time accepted (inclusive), or 0 for no closing window. When set, at least",
+              "`MIN_WINDOW_SECS` and at most `MAX_WINDOW_SECS` after `observe_after`."
+            ],
             "type": "i64"
           },
           {
@@ -1559,6 +1654,13 @@
           },
           {
             "name": "observe_after",
+            "type": "i64"
+          },
+          {
+            "name": "observe_before",
+            "docs": [
+              "0 = no closing window."
+            ],
             "type": "i64"
           }
         ]

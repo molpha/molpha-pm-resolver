@@ -6,7 +6,7 @@ import { bytesToHex, defineSource, encodeInt256Decimal, hexToBytes, jsonPriceSou
 import { BN, coalitionKeyFor, evaluateRule, nodeSigners, preflight, type GatewayAttestation } from "@molpha/pm-markets";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
-import { bindingWarnings, boundSource, spendGate } from "./keeper.js";
+import { bindingWarnings, boundSource, nextWindowStart, spendGate, windowClosed } from "./keeper.js";
 import {
   BINDING_SOURCE_ID_OFFSET,
   BINDING_STATUS_LIVE,
@@ -44,6 +44,7 @@ test("Binding field offsets used by the getProgramAccounts filters", async () =>
     status: { Live: {} },
     bump: 255,
     auth_bump: 254,
+    observe_before: new BN(1_800_000_180),
     void_values: [Array.from(int256("-1"))],
     source_preimage: preimage,
   });
@@ -55,6 +56,8 @@ test("Binding field offsets used by the getProgramAccounts filters", async () =>
   assert.equal(b.ruleOp, "gt");
   assert.equal(b.marketId, 1000n);
   assert.equal(b.observeAfter, 1_800_000_060);
+  assert.equal(b.observeBefore, 1_800_000_180);
+  assert.equal(b.legacy, false);
   assert.equal(b.fallbackResolver, null);
   assert.equal(b.voidValues.length, 1);
   assert.equal(Buffer.from(b.preimage).toString(), '{"v":"1"}');
@@ -95,9 +98,11 @@ function hlBinding(threshold: string, edit: Partial<BindingView> = {}): { b: Bin
     ruleThreshold: int256(threshold),
     minSignatures: 3,
     observeAfter: endTs + 60,
+    observeBefore: 0,
     fallbackResolver: null,
     fallbackAfter: 0,
     status: "live",
+    legacy: false,
     voidValues: [],
     preimage: Buffer.from(hl.canonical),
     ...edit,
@@ -128,6 +133,8 @@ test("preflight mirrors the resolve rejections", () => {
   assert.equal(nodeSigners(swapped), 2);
   assert.equal(reason(preflight(b, { ...r, signature: { ...r.signature, signersBitmap: swapped } }, tsSecs)), "BelowMinSignatures");
   assert.equal(reason(preflight({ ...b, observeAfter: tsSecs + 1 }, r, tsSecs + 5)), "ObservedTooEarly");
+  assert.equal(reason(preflight({ ...b, observeBefore: tsSecs - 1 }, r, tsSecs + 5)), "ObservedTooLate");
+  assert.equal(reason(preflight({ ...b, observeBefore: tsSecs }, r, tsSecs + 5)), "ok", "the window's last second counts");
   assert.equal(reason(preflight(b, r, tsSecs - 61)), "TimestampInFuture");
   assert.equal(reason(preflight({ ...b, voidValues: [hexToBytes(r.payload.value)] }, r, tsSecs)), "FallbackValue");
 });
@@ -193,5 +200,16 @@ test("binding warnings: value kind, missing fallback words, tolerance mode", () 
 
   const tolerance = jsonPriceSource({ url: "https://p.example/x", path: "$.price", valueIs: "string", decimals: 8, tolerance: { maxDeviationBps: 50, maxAgeMs: 3000 } });
   const tb = { ...b, sourceId: tolerance.id, preimage: tolerance.bytes };
-  assert.match(bindingWarnings(tb, tolerance).join("; "), /tolerance mode, not exact/);
+  assert.match(bindingWarnings(tb, tolerance).join("; "), /tolerance mode with no closing window/);
+  assert.deepEqual(bindingWarnings({ ...tb, observeBefore: tb.observeAfter + 120 }, tolerance), [], "a window pins a tolerance source");
+});
+
+test("a closed window stops the keeper before it pays; it wakes at the next window's start", () => {
+  const b = { observeAfter: 1_000, observeBefore: 1_120, fallbackAfter: 87_400 };
+  assert.equal(windowClosed(b, 1_120), null, "the last second is still open");
+  assert.match(windowClosed(b, 1_121) ?? "", /closing window ended .* only the fallback resolver can settle it/);
+  assert.equal(windowClosed({ ...b, observeBefore: 0 }, 10_000_000), null, "no window, never closed");
+  assert.equal(nextWindowStart([b, { observeAfter: 900, observeBefore: 1_020 }, { observeAfter: 800, observeBefore: 0 }], 850), 900);
+  assert.equal(nextWindowStart([b], 1_000), null, "a window already open is handled now, not waited for");
+  assert.equal(nextWindowStart([{ observeAfter: 2_000, observeBefore: 0 }], 0), null, "dated markets keep the poll interval");
 });

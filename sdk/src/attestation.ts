@@ -149,6 +149,10 @@ export function preflight(b: BindingView, a: GatewayAttestation, nowSecs: number
   }
   const ts = Math.floor(a.payload.timestamp / 1000);
   if (ts < b.observeAfter) return { ok: false, reason: `ObservedTooEarly: round at ${ts}, observe_after ${b.observeAfter}`, retry: true };
+  if (b.observeBefore && ts > b.observeBefore) {
+    // A new round is stamped now, so another one helps only while the window is open.
+    return { ok: false, reason: `ObservedTooLate: round at ${ts}, observe_before ${b.observeBefore}`, retry: nowSecs <= b.observeBefore };
+  }
   if (ts > nowSecs + 60) return { ok: false, reason: `TimestampInFuture: round at ${ts}, clock ${nowSecs}`, retry: true };
   if (b.voidValues.some((v) => cmp(v, value) === 0)) {
     return { ok: false, reason: "FallbackValue: the round signed the source's fallback (inconclusive)", retry: true };

@@ -178,6 +178,8 @@ export function marketFixture(creator: web3.PublicKey, opts: { pinned: boolean; 
     ruleThreshold: spec.threshold,
     minSignatures: 3,
     observeAfter: spec.endTs + 60,
+    observeBefore: 0,
+    legacy: false,
     fallbackResolver: creator,
     fallbackAfter: spec.endTs + 60 + 86_400,
     status: "live",
