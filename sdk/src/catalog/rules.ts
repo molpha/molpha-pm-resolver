@@ -1,0 +1,440 @@
+/**
+ * Market templates: their parameters, calendars and times, with no imports at all, so a server route
+ * can use them without loading a Solana or Molpha SDK. `build.ts` turns parameters into sources.
+ *
+ * This file and `build.ts` are copied byte for byte into the app (`app/src/lib/resolver/catalog/`);
+ * a test there fails when the copies differ.
+ *
+ * Every template reads one fixed data point, and each has a time by which trading must stop
+ * (`closesAt`): the candle's close, the end of the funding hour, the scheduled release of a statistic,
+ * the FOMC statement. Nothing in a source says when its value becomes public, so the scheduled
+ * releases are calendars here. A release that is delayed only makes trading stop earlier than needed;
+ * releases do not come early.
+ */
+
+// --- Time ----------------------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTH = /^(\d{4})-(\d{2})$/;
+const HOUR = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})$/;
+
+/** Unix ms of a `YYYY-MM-DD` date at 00:00 UTC; throws when it is not a real date. */
+export function dateMs(date: string): number {
+  const m = DATE.exec(date);
+  if (!m) throw new Error(`${JSON.stringify(date)} is not a date (YYYY-MM-DD)`);
+  const ms = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!);
+  if (new Date(ms).toISOString().slice(0, 10) !== date) throw new Error(`${date} is not a real date`);
+  return ms;
+}
+
+export const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+export const addDays = (date: string, n: number) => isoDate(dateMs(date) + n * DAY_MS);
+/** Monday to Friday. Holidays are not known here: a holiday's read fails and the market falls back. */
+export const isWeekday = (date: string) => ![0, 6].includes(new Date(dateMs(date)).getUTCDay());
+/** The first weekday after `date`. */
+export function nextWeekday(date: string): string {
+  let d = addDays(date, 1);
+  while (!isWeekday(d)) d = addDays(d, 1);
+  return d;
+}
+
+/** Second Sunday of March to first Sunday of November: U.S. daylight time (the 02:00 switch is ignored). */
+function usDaylight(date: string): boolean {
+  const ms = dateMs(date);
+  const y = new Date(ms).getUTCFullYear();
+  const nthSunday = (month: number, n: number) => {
+    const first = Date.UTC(y, month, 1);
+    return first + (((7 - new Date(first).getUTCDay()) % 7) + 7 * (n - 1)) * DAY_MS;
+  };
+  return ms >= nthSunday(2, 2) && ms < nthSunday(10, 1);
+}
+
+/** Unix seconds of `hh:mm` New York time on `date`. */
+export function etToUnix(date: string, hh: number, mm = 0): number {
+  const offset = usDaylight(date) ? 4 : 5;
+  return (dateMs(date) + ((hh + offset) * 60 + mm) * 60_000) / 1000;
+}
+
+// --- Calendars -----------------------------------------------------------------------------------
+
+/**
+ * BLS release dates by reference month, all at 08:30 ET. From bls.gov/schedule/news_release/cpi.htm
+ * and empsit.htm, and bls.gov/schedule/2026/home.htm for January to September 2026, read 2026-12-05.
+ * December 2027 is not scheduled yet.
+ */
+export const CPI_RELEASES: Readonly<Record<string, string>> = {
+  "2026-01": "2026-02-13", "2026-02": "2026-03-11", "2026-03": "2026-04-10", "2026-04": "2026-05-12",
+  "2026-05": "2026-06-10", "2026-06": "2026-07-14", "2026-07": "2026-08-12", "2026-08": "2026-09-11",
+  "2026-09": "2026-10-14", "2026-10": "2026-11-10", "2026-11": "2026-12-10", "2026-12": "2027-01-13",
+  "2027-01": "2027-02-11", "2027-02": "2027-03-10", "2027-03": "2027-04-13", "2027-04": "2027-05-12",
+  "2027-05": "2027-06-10", "2027-06": "2027-07-14", "2027-07": "2027-08-11", "2027-08": "2027-09-14",
+  "2027-09": "2027-10-14", "2027-10": "2027-11-10", "2027-11": "2027-12-10",
+};
+
+export const EMPLOYMENT_RELEASES: Readonly<Record<string, string>> = {
+  "2026-01": "2026-02-11", "2026-02": "2026-03-06", "2026-03": "2026-04-03", "2026-04": "2026-05-08",
+  "2026-05": "2026-06-05", "2026-06": "2026-07-02", "2026-07": "2026-08-07", "2026-08": "2026-09-04",
+  "2026-09": "2026-10-02", "2026-10": "2026-11-06", "2026-11": "2026-12-04", "2026-12": "2027-01-08",
+  "2027-01": "2027-02-05", "2027-02": "2027-03-05", "2027-03": "2027-04-02", "2027-04": "2027-05-07",
+  "2027-05": "2027-06-04", "2027-06": "2027-07-02", "2027-07": "2027-08-06", "2027-08": "2027-09-03",
+  "2027-09": "2027-10-08", "2027-10": "2027-11-05", "2027-11": "2027-12-03",
+};
+
+/**
+ * Last day of each scheduled FOMC meeting; the statement comes at 14:00 ET that day. From
+ * federalreserve.gov/monetarypolicy/fomccalendars.htm (last updated 2026-11-18), read 2026-12-05.
+ * The Fed calls each date tentative until the meeting before it confirms it.
+ */
+export const FOMC_MEETINGS: readonly string[] = [
+  "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+  "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-10-27", "2027-11-17",
+];
+
+/** Stop trading this long before a scheduled release or statement, for clock skew between chains and clocks. */
+export const RELEASE_MARGIN_SECS = 600;
+
+// --- Templates -----------------------------------------------------------------------------------
+
+/** Hyperliquid candle intervals and their length. 1m candles stop being served after ~3.5 days. */
+export const HL_INTERVAL_MS = { "1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 } as const;
+export type HlInterval = keyof typeof HL_INTERVAL_MS;
+/** Intervals new markets take: 1m and 15m candles expire from Hyperliquid's API within days. */
+export const MARKET_INTERVALS = ["1h", "4h", "1d"] as const satisfies readonly HlInterval[];
+/** A Hyperliquid perp name: letters and digits (`SOL`, `kPEPE`). Spot pairs (`@107`, `PURR/USDC`) are not taken. */
+export const HL_COIN = /^[A-Za-z0-9]{1,20}$/;
+
+/** BLS series a market may read, by the name a caller uses. */
+export const BLS_SERIES = {
+  /** CPI-U, U.S. city average, all items, not seasonally adjusted (1982-84=100). Never revised. */
+  cpi: "CUUR0000SA0",
+  /** Unemployment rate, seasonally adjusted, percent. Revised each January for five years. */
+  unemployment: "LNS14000000",
+} as const;
+export type BlsSeries = keyof typeof BLS_SERIES;
+
+/** Treasury par yield tenors (H.15 Treasury constant maturities). */
+export const TENORS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"] as const;
+export type Tenor = (typeof TENORS)[number];
+export const OVERNIGHT_RATES = ["sofr", "effr"] as const;
+export type OvernightRate = (typeof OVERNIGHT_RATES)[number];
+
+export const HL_CANDLE_CLOSE = "hl.candle.close@1";
+export const HL_FUNDING = "hl.funding@1";
+export const BLS_VALUE = "bls.value@1";
+export const BLS_CPI_YOY = "bls.cpiYoy@1";
+export const FED_TARGET = "fed.target@1";
+export const TREASURY_YIELD = "treasury.yield@1";
+export const OVERNIGHT_RATE = "rates.overnight@1";
+
+/** Template ids, versioned: a change to what a template builds is a new id. */
+export const TEMPLATE_IDS = [HL_CANDLE_CLOSE, HL_FUNDING, BLS_VALUE, BLS_CPI_YOY, FED_TARGET, TREASURY_YIELD, OVERNIGHT_RATE] as const;
+export type TemplateId = (typeof TEMPLATE_IDS)[number];
+
+/** The parameters of one data point, with the template that reads it. */
+export type TemplateParams =
+  | { template: typeof HL_CANDLE_CLOSE; coin: string; interval: HlInterval; candleStartMs: number }
+  | { template: typeof HL_FUNDING; coin: string; hour: string }
+  | { template: typeof BLS_VALUE; series: BlsSeries; month: string }
+  | { template: typeof BLS_CPI_YOY; month: string }
+  | { template: typeof FED_TARGET; meeting: string; bound: "upper" | "lower" }
+  | { template: typeof TREASURY_YIELD; tenor: Tenor; date: string }
+  | { template: typeof OVERNIGHT_RATE; rate: OvernightRate; date: string };
+
+export interface TemplateInfo {
+  id: TemplateId;
+  family: "crypto" | "macro" | "rates";
+  title: string;
+  description: string;
+  value: { type: "int256"; decimals: number; unit: string };
+  params: { name: string; description: string; values?: readonly string[] }[];
+}
+
+/** What each template reads, for agents, forms and docs. */
+export const TEMPLATES: readonly TemplateInfo[] = [
+  {
+    id: HL_CANDLE_CLOSE,
+    family: "crypto",
+    title: "Hyperliquid candle close",
+    description:
+      "The close price of one Hyperliquid perp candle, fixed by the candle's start time. Nodes sign only after the candle has closed, and only that candle.",
+    value: { type: "int256", decimals: 4, unit: "USD" },
+    params: [
+      { name: "coin", description: "Hyperliquid perp name, e.g. SOL, BTC, ETH." },
+      { name: "interval", description: "Candle length: 1h, 4h or 1d for new markets (1m and 15m candles expire from Hyperliquid's API within days).", values: MARKET_INTERVALS },
+      { name: "candleStartMs", description: "Candle start, unix ms, on the interval grid. The market closes when the candle does." },
+    ],
+  },
+  {
+    id: HL_FUNDING,
+    family: "crypto",
+    title: "Hyperliquid funding rate",
+    description:
+      "The funding rate one Hyperliquid perp settled for one UTC hour, as a fraction per hour (positive: longs pay shorts). The market closes when the hour ends.",
+    value: { type: "int256", decimals: 18, unit: "per hour" },
+    params: [
+      { name: "coin", description: "Hyperliquid perp name, e.g. BTC, ETH, SOL." },
+      { name: "hour", description: "The UTC hour, YYYY-MM-DDTHH (e.g. 2026-12-10T00)." },
+    ],
+  },
+  {
+    id: BLS_VALUE,
+    family: "macro",
+    title: "BLS monthly value",
+    description:
+      "One month of a U.S. Bureau of Labor Statistics series as first published: the CPI-U index level (not seasonally adjusted) or the unemployment rate (percent, seasonally adjusted). The market closes 10 minutes before the scheduled 08:30 ET release.",
+    value: { type: "int256", decimals: 6, unit: "index level or percent" },
+    params: [
+      { name: "series", description: "cpi (CPI-U index level) or unemployment (unemployment rate, percent).", values: Object.keys(BLS_SERIES) },
+      { name: "month", description: "The reference month, YYYY-MM. Months with a scheduled release only." },
+    ],
+  },
+  {
+    id: BLS_CPI_YOY,
+    family: "macro",
+    title: "CPI inflation, year over year",
+    description:
+      "The 12-month change of CPI-U (not seasonally adjusted) for one month, in percent rounded to one decimal, the headline figure BLS publishes. The market closes 10 minutes before the scheduled 08:30 ET release.",
+    value: { type: "int256", decimals: 1, unit: "percent" },
+    params: [{ name: "month", description: "The reference month, YYYY-MM. Months with a scheduled release only." }],
+  },
+  {
+    id: FED_TARGET,
+    family: "rates",
+    title: "Fed funds target after an FOMC meeting",
+    description:
+      "The upper or lower bound of the FOMC's federal funds target range on the day after a scheduled meeting, when a new range takes effect, as the New York Fed publishes it. The market closes 10 minutes before the 14:00 ET statement.",
+    value: { type: "int256", decimals: 5, unit: "percent" },
+    params: [
+      { name: "meeting", description: "Last day of a scheduled FOMC meeting, YYYY-MM-DD.", values: FOMC_MEETINGS },
+      { name: "bound", description: "upper or lower bound of the target range.", values: ["upper", "lower"] },
+    ],
+  },
+  {
+    id: TREASURY_YIELD,
+    family: "rates",
+    title: "Treasury par yield",
+    description:
+      "The U.S. Treasury par yield for one tenor on one business day, as the Federal Reserve publishes it in H.15. The market closes at 14:00 ET that day, before the quotes the curve is fitted to.",
+    value: { type: "int256", decimals: 5, unit: "percent" },
+    params: [
+      { name: "tenor", description: "1M to 30Y.", values: TENORS },
+      { name: "date", description: "The business day, YYYY-MM-DD (a weekday; on a market holiday the read fails and the market falls back)." },
+    ],
+  },
+  {
+    id: OVERNIGHT_RATE,
+    family: "rates",
+    title: "SOFR or EFFR",
+    description:
+      "The New York Fed's SOFR or EFFR for one business day, published the next business day at about 08:00 ET. The market closes 30 minutes before that.",
+    value: { type: "int256", decimals: 5, unit: "percent" },
+    params: [
+      { name: "rate", description: "sofr or effr.", values: OVERNIGHT_RATES },
+      { name: "date", description: "The business day the rate is for, YYYY-MM-DD (a weekday)." },
+    ],
+  },
+];
+
+export const templateInfo = (id: TemplateId): TemplateInfo => TEMPLATES.find((t) => t.id === id)!;
+export const isTemplateId = (v: unknown): v is TemplateId => typeof v === "string" && (TEMPLATE_IDS as readonly string[]).includes(v);
+
+const str = (raw: Record<string, unknown>, k: string): string => {
+  const v = raw[k];
+  if (typeof v !== "string" || !v.trim()) throw new Error(`${k} is required`);
+  return v.trim();
+};
+function oneOf<T extends string>(raw: Record<string, unknown>, k: string, values: readonly T[]): T {
+  const v = str(raw, k);
+  const hit = values.find((x) => x.toLowerCase() === v.toLowerCase());
+  if (!hit) throw new Error(`${k} must be one of ${values.join(", ")}`);
+  return hit;
+}
+function month(raw: Record<string, unknown>, calendar: Readonly<Record<string, string>>): string {
+  const v = str(raw, "month");
+  if (!MONTH.test(v)) throw new Error(`month ${JSON.stringify(v)} is not YYYY-MM`);
+  if (!calendar[v]) {
+    const months = Object.keys(calendar);
+    throw new Error(`no scheduled release for ${v}: months ${months[0]} to ${months.at(-1)}`);
+  }
+  return v;
+}
+function weekday(raw: Record<string, unknown>): string {
+  const v = str(raw, "date");
+  dateMs(v);
+  if (!isWeekday(v)) throw new Error(`${v} is a weekend: pick a business day`);
+  return v;
+}
+
+/** Checks raw parameters (strings, as a form or an agent sends them) and returns them typed. */
+export function normalizeParams(raw: Record<string, unknown>): TemplateParams {
+  const template = raw.template ?? HL_CANDLE_CLOSE;
+  switch (template) {
+    case HL_CANDLE_CLOSE: {
+      const coin = str(raw, "coin");
+      if (!HL_COIN.test(coin)) throw new Error(`coin ${JSON.stringify(coin)} is not a Hyperliquid perp name`);
+      const interval = oneOf(raw, "interval", Object.keys(HL_INTERVAL_MS) as HlInterval[]);
+      const candleStartMs = Number(raw.candleStartMs);
+      const len = HL_INTERVAL_MS[interval];
+      if (!Number.isSafeInteger(candleStartMs) || candleStartMs <= 0 || candleStartMs % len !== 0) {
+        throw new Error(`candle start ${String(raw.candleStartMs)} is not on the ${interval} grid (a unix time in ms)`);
+      }
+      return { template: HL_CANDLE_CLOSE, coin, interval, candleStartMs };
+    }
+    case HL_FUNDING: {
+      const coin = str(raw, "coin");
+      if (!HL_COIN.test(coin)) throw new Error(`coin ${JSON.stringify(coin)} is not a Hyperliquid perp name`);
+      const hour = str(raw, "hour");
+      const m = HOUR.exec(hour);
+      if (!m || +m[4]! > 23) throw new Error(`hour ${JSON.stringify(hour)} is not a UTC hour (YYYY-MM-DDTHH)`);
+      dateMs(hour.slice(0, 10));
+      return { template: HL_FUNDING, coin, hour };
+    }
+    case BLS_VALUE: {
+      const series = oneOf(raw, "series", Object.keys(BLS_SERIES) as BlsSeries[]);
+      return { template: BLS_VALUE, series, month: month(raw, blsCalendar({ template: BLS_VALUE, series })) };
+    }
+    case BLS_CPI_YOY:
+      return { template: BLS_CPI_YOY, month: month(raw, CPI_RELEASES) };
+    case FED_TARGET: {
+      const meeting = str(raw, "meeting");
+      if (!FOMC_MEETINGS.includes(meeting)) throw new Error(`${meeting} is not the last day of a scheduled FOMC meeting`);
+      return { template: FED_TARGET, meeting, bound: oneOf(raw, "bound", ["upper", "lower"] as const) };
+    }
+    case TREASURY_YIELD:
+      return { template: TREASURY_YIELD, tenor: oneOf(raw, "tenor", TENORS), date: weekday(raw) };
+    case OVERNIGHT_RATE:
+      return { template: OVERNIGHT_RATE, rate: oneOf(raw, "rate", OVERNIGHT_RATES), date: weekday(raw) };
+    default:
+      throw new Error(`template must be one of ${TEMPLATE_IDS.join(", ")}`);
+  }
+}
+
+/** The release calendar a BLS template reads by. */
+const blsCalendar = (p: { template: string; series?: BlsSeries }) =>
+  p.template === BLS_VALUE && p.series === "unemployment" ? EMPLOYMENT_RELEASES : CPI_RELEASES;
+
+/** The day a new FOMC target range takes effect: the day after the meeting (every scheduled meeting ends on a Wednesday). */
+export const fomcEffectiveDate = (meeting: string) => addDays(meeting, 1);
+
+export interface DataPointTimes {
+  /** Trading must stop by then (unix s): the market's `end_ts` is at most this. */
+  closesAt: number;
+  /** The first time a round can read the value (unix s): the market's `observe_after` is at least this. */
+  readyAt: number;
+  /** How long after `observe_after` the fallback resolver may act: room for a late or retried publication. */
+  fallbackDelaySecs: number;
+}
+
+const DAY = 86_400;
+
+export function dataPointTimes(p: TemplateParams): DataPointTimes {
+  switch (p.template) {
+    case HL_CANDLE_CLOSE: {
+      const closesAt = (p.candleStartMs + HL_INTERVAL_MS[p.interval]) / 1000;
+      return { closesAt, readyAt: closesAt + 60, fallbackDelaySecs: DAY };
+    }
+    case HL_FUNDING: {
+      const closesAt = dateMs(p.hour.slice(0, 10)) / 1000 + (Number(p.hour.slice(11)) + 1) * 3600;
+      return { closesAt, readyAt: closesAt + 120, fallbackDelaySecs: DAY };
+    }
+    case BLS_VALUE:
+    case BLS_CPI_YOY: {
+      const release = blsCalendar(p)[p.month]!;
+      return { closesAt: etToUnix(release, 8, 30) - RELEASE_MARGIN_SECS, readyAt: etToUnix(release, 8, 35), fallbackDelaySecs: 3 * DAY };
+    }
+    case FED_TARGET: {
+      // The NY Fed publishes the effective day's EFFR, with the range, the next business day at ~09:00 ET.
+      const ready = nextWeekday(fomcEffectiveDate(p.meeting));
+      return { closesAt: etToUnix(p.meeting, 14, 0) - RELEASE_MARGIN_SECS, readyAt: etToUnix(ready, 9, 30), fallbackDelaySecs: 3 * DAY };
+    }
+    case TREASURY_YIELD:
+      // H.15 carries a day's curve from the next business day.
+      return { closesAt: etToUnix(p.date, 14, 0), readyAt: etToUnix(nextWeekday(p.date), 17, 0), fallbackDelaySecs: 3 * DAY };
+    case OVERNIGHT_RATE: {
+      const published = nextWeekday(p.date);
+      return { closesAt: etToUnix(published, 7, 30), readyAt: etToUnix(published, 9, 0), fallbackDelaySecs: 3 * DAY };
+    }
+  }
+}
+
+/** The latest data point of the same series published by `nowSecs`, to show its value; null if none is known. */
+export function latestPublished(p: TemplateParams, nowSecs: number): TemplateParams | null {
+  const ready = (q: TemplateParams) => dataPointTimes(q).readyAt <= nowSecs;
+  switch (p.template) {
+    case HL_CANDLE_CLOSE: {
+      // A candle reads as soon as it has closed (its source asserts the close, not the settle delay).
+      const len = HL_INTERVAL_MS[p.interval];
+      return { ...p, candleStartMs: Math.floor((nowSecs * 1000) / len) * len - len };
+    }
+    case HL_FUNDING: {
+      let ms = Math.floor(nowSecs / 3600) * 3_600_000 - 3_600_000;
+      const at = (t: number) => new Date(t).toISOString().slice(0, 13);
+      if (!ready({ ...p, hour: at(ms) })) ms -= 3_600_000;
+      return { ...p, hour: at(ms) };
+    }
+    case BLS_VALUE:
+    case BLS_CPI_YOY: {
+      const months = Object.keys(blsCalendar(p)).filter((m) => ready({ ...p, month: m }));
+      return months.length ? { ...p, month: months.at(-1)! } : null;
+    }
+    case FED_TARGET: {
+      const done = FOMC_MEETINGS.filter((m) => ready({ ...p, meeting: m }));
+      return done.length ? { ...p, meeting: done.at(-1)! } : null;
+    }
+    case TREASURY_YIELD:
+    case OVERNIGHT_RATE: {
+      let d = isoDate(nowSecs * 1000);
+      for (let i = 0; i < 10; i++, d = addDays(d, -1)) if (isWeekday(d) && ready({ ...p, date: d })) return { ...p, date: d };
+      return null;
+    }
+  }
+}
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthLabel = (m: string) => `${MONTH_NAMES[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+
+/** A short name of the data point, e.g. "CPI YoY, Nov 2026". */
+export function describeParams(p: TemplateParams): string {
+  switch (p.template) {
+    case HL_CANDLE_CLOSE:
+      return `${p.coin} ${p.interval} close, ${new Date(p.candleStartMs + HL_INTERVAL_MS[p.interval]).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    case HL_FUNDING:
+      return `${p.coin} funding, ${p.hour.replace("T", " ")}h UTC`;
+    case BLS_VALUE:
+      return `${p.series === "cpi" ? "CPI-U index" : "Unemployment rate"}, ${monthLabel(p.month)}`;
+    case BLS_CPI_YOY:
+      return `CPI YoY, ${monthLabel(p.month)}`;
+    case FED_TARGET:
+      return `Fed funds ${p.bound} bound after ${p.meeting} FOMC`;
+    case TREASURY_YIELD:
+      return `${p.tenor} Treasury yield, ${p.date}`;
+    case OVERNIGHT_RATE:
+      return `${p.rate.toUpperCase()}, ${p.date}`;
+  }
+}
+
+/** Throws unless `threshold` is a decimal the template's value can equal (at most its decimals). */
+export function checkThreshold(id: TemplateId, threshold: string): string {
+  const t = threshold.trim();
+  const d = templateInfo(id).value.decimals;
+  if (!new RegExp(`^-?\\d+(\\.\\d{1,${d}})?$`).test(t)) throw new Error(`threshold: a decimal number with at most ${d} decimals`);
+  return t;
+}
+
+/** Margin over pm-AMM's `end_ts > now + 300` for the time between building and landing. */
+export const MIN_LEAD_SECS = 600;
+
+/** Furthest close a market may have: Hyperliquid keeps ~5000 candles; the calendars bound the others. */
+export const maxHorizonSecs = (id: TemplateId) => (id === HL_CANDLE_CLOSE || id === HL_FUNDING ? 30 : 400) * DAY;
+
+/** The data point's times, or a message a caller can act on when a market on it cannot open now. */
+export function checkOpenable(p: TemplateParams, nowSecs: number): DataPointTimes {
+  const t = dataPointTimes(p);
+  const at = new Date(t.closesAt * 1000).toISOString();
+  if (t.closesAt < nowSecs + MIN_LEAD_SECS) throw new Error(`${describeParams(p)}: trading would close at ${at}; pick one closing at least ${MIN_LEAD_SECS / 60} minutes from now`);
+  if (t.closesAt > nowSecs + maxHorizonSecs(p.template)) {
+    throw new Error(`${describeParams(p)}: trading would close at ${at}; ${p.template} markets close within ${maxHorizonSecs(p.template) / DAY} days`);
+  }
+  return t;
+}

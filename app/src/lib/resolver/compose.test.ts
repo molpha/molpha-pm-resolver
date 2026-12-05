@@ -22,7 +22,7 @@ function stubClient(reply: object | string, stop: Anthropic.Beta.BetaStopReason 
 }
 
 const deps = (client: ComposeClient | null) => ({ client, limiter: new RateLimiter(5, 0), nowMs: NOW });
-const market = { kind: "market", coin: "SOL", interval: "1h", closesAt: "2026-12-05T18:00:00Z", op: "gt", threshold: "63" };
+const market = { kind: "market", template: "hl.candle.close@1", coin: "SOL", interval: "1h", closesAt: "2026-12-05T18:00:00Z", op: "gt", threshold: "63", note: "" };
 
 test("a market draft: parameters only, candle start from the close", async () => {
   const { client, calls } = stubClient(market);
@@ -30,7 +30,7 @@ test("a market draft: parameters only, candle start from the close", async () =>
   assert.equal(out.status, 200);
   assert.deepEqual(out.body, {
     kind: "market",
-    draft: { coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17), op: "gt", threshold: "63" },
+    draft: { params: { template: "hl.candle.close@1", coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17) }, op: "gt", threshold: "63", note: null },
   });
   const req = calls[0]!;
   assert.equal(req.model, COMPOSE_MODEL);
@@ -40,10 +40,14 @@ test("a market draft: parameters only, candle start from the close", async () =>
 });
 
 test("a clarifying question and an unsupported topic pass through", async () => {
-  const q = await handleCompose({ question: "SOL above 63 by Friday?" }, "ip", deps(stubClient({ kind: "question", ask: "Friday at what time (UTC)?" }).client));
-  assert.deepEqual(q.body, { kind: "question", ask: "Friday at what time (UTC)?" });
-  const u = await handleCompose({ question: "Who wins the election?" }, "ip", deps(stubClient({ kind: "unsupported", reason: "Only SOL/BTC/ETH candle closes." }).client));
-  assert.deepEqual(u.body, { kind: "unsupported", reason: "Only SOL/BTC/ETH candle closes." });
+  const q = await handleCompose({ question: "SOL above 63 by Friday?" }, "ip", deps(stubClient({ kind: "question", ask: "Friday at what time (UTC)?", template: "hl.candle.close@1" }).client));
+  assert.deepEqual(q.body, { kind: "question", ask: "Friday at what time (UTC)?", template: "hl.candle.close@1" });
+  const none = await handleCompose({ question: "x" }, "ip", deps(stubClient({ kind: "question", ask: "Which one?", template: "none" }).client));
+  assert.equal((none.body as { template: unknown }).template, null);
+  const u = await handleCompose({ question: "Will SOL touch 80?" }, "ip", deps(stubClient({ kind: "unsupported", reason: "Touches are not a data point.", suggestion: "Will SOL's daily close be at or above 80 on Dec 11?" }).client));
+  assert.deepEqual(u.body, { kind: "unsupported", reason: "Touches are not a data point.", suggestion: "Will SOL's daily close be at or above 80 on Dec 11?" });
+  const e = await handleCompose({ question: "Who wins?" }, "ip", deps(stubClient({ kind: "unsupported", reason: "Elections are out.", suggestion: "" }).client));
+  assert.equal((e.body as { suggestion: unknown }).suggestion, null);
 });
 
 test("buildSpec rejects what the model gets wrong: off-grid, too soon, too far, bad threshold", () => {
@@ -51,12 +55,39 @@ test("buildSpec rejects what the model gets wrong: off-grid, too soon, too far, 
   assert.equal(off.kind, "unsupported");
   assert.match((off as { reason: string }).reason, /grid/);
   const soon = draftFromModel({ ...market, closesAt: "2026-12-05T15:00:00Z" }, NOW);
-  assert.match((soon as { reason: string }).reason, /too soon/);
+  assert.match((soon as { reason: string }).reason, /at least 10 minutes from now/);
   const far = draftFromModel({ ...market, closesAt: "2027-02-01T00:00:00Z" }, NOW);
-  assert.match((far as { reason: string }).reason, /30 days/);
+  assert.match((far as { reason: string }).reason, /within 30 days/);
   const thr = draftFromModel({ ...market, threshold: "63.123456" }, NOW);
   assert.match((thr as { reason: string }).reason, /4 decimals/);
   assert.equal(draftFromModel({ ...market, coin: "DOGE" }, NOW).kind, "unsupported");
+  assert.equal(draftFromModel({ ...market, template: "oracle.anything@1" }, NOW).kind, "unsupported");
+});
+
+test("macro and rates drafts: checked against the calendars, threshold at the template's decimals", () => {
+  const cpi = { kind: "market", template: "bls.cpiYoy@1", month: "2026-11", op: "gte", threshold: "3.1", note: "Read 3.1% as 3.1." };
+  assert.deepEqual(draftFromModel(cpi, NOW), { kind: "market", draft: { params: { template: "bls.cpiYoy@1", month: "2026-11" }, op: "gte", threshold: "3.1", note: "Read 3.1% as 3.1." } });
+  assert.match((draftFromModel({ ...cpi, threshold: "3.15" }, NOW) as { reason: string }).reason, /at most 1 decimals/);
+  // October's CPI came out 2026-11-10: trading on it is over.
+  assert.match((draftFromModel({ ...cpi, month: "2026-10" }, NOW) as { reason: string }).reason, /trading would close at 2026-11-10/);
+  const fed = { kind: "market", template: "fed.target@1", meeting: "2026-12-09", bound: "upper", op: "lt", threshold: "3.75" };
+  assert.equal(draftFromModel(fed, NOW).kind, "market");
+  assert.match((draftFromModel({ ...fed, meeting: "2026-12-10" }, NOW) as { reason: string }).reason, /not the last day of a scheduled FOMC meeting/);
+  const tsy = { kind: "market", template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07", op: "gt", threshold: "4.2" };
+  assert.equal(draftFromModel(tsy, NOW).kind, "market");
+  assert.match((draftFromModel({ ...tsy, date: "2026-12-06" }, NOW) as { reason: string }).reason, /weekend/);
+  const fund = { kind: "market", template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00", op: "lt", threshold: "0" };
+  assert.deepEqual(draftFromModel(fund, NOW), { kind: "market", draft: { params: { template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }, op: "lt", threshold: "0", note: null } });
+  assert.equal(draftFromModel({ ...fund, coin: "DOGE" }, NOW).kind, "unsupported");
+});
+
+test("the schema has one market shape per template, each requiring all its fields", async () => {
+  const { COMPOSE_SCHEMA, COMPOSE_SYSTEM } = await import("./compose");
+  const { TEMPLATE_IDS, FOMC_MEETINGS } = await import("./catalog/rules");
+  const markets = COMPOSE_SCHEMA.anyOf.filter((s) => (s.properties.kind as { const: string }).const === "market");
+  assert.deepEqual(markets.map((s) => (s.properties as { template: { const: string } }).template.const).sort(), [...TEMPLATE_IDS].sort());
+  for (const s of COMPOSE_SCHEMA.anyOf) assert.deepEqual([...s.required].sort(), Object.keys(s.properties).sort());
+  for (const m of FOMC_MEETINGS) assert.ok(COMPOSE_SYSTEM.includes(m));
 });
 
 test("no API key: 503; empty, oversized, rate-limited", async () => {
@@ -68,6 +99,18 @@ test("no API key: 503; empty, oversized, rate-limited", async () => {
   assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 200);
   assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 429);
   assert.equal((await handleCompose({ question: "a" }, "other-ip", d)).status, 200);
+});
+
+test("a follow-up carries the previous turn as data; bad or oversized context is refused", async () => {
+  const { client, calls } = stubClient(market);
+  const ok = await handleCompose({ question: "make it 64", context: { question: "SOL above 63 at 18:00?", reply: "SOL 1h close above 63" } }, "ip", deps(client));
+  assert.equal(ok.status, 200);
+  const turn = JSON.stringify(calls[0]!.messages);
+  assert.match(turn, /<previous_question>\\nSOL above 63 at 18:00\?/);
+  assert.match(turn, /<previous_reply>\\nSOL 1h close above 63/);
+  assert.match(turn, /<question>\\nmake it 64/);
+  assert.equal((await handleCompose({ question: "a", context: { question: 1 } }, "ip", deps(client))).status, 400);
+  assert.equal((await handleCompose({ question: "a", context: { question: "q", reply: "r".repeat(601) } }, "ip", deps(client))).status, 413);
 });
 
 test("refusal, truncation and unreadable output become unsupported", async () => {

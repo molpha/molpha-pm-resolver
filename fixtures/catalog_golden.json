@@ -1,0 +1,153 @@
+{
+ "generator": "molpha-data af109f4 (origin/dev), catalog.Builder.Build; see fixtures/README.md",
+ "cases": [
+  {
+   "catalog": "perp.hyperliquid.funding@1",
+   "catalogParams": {
+    "coin": "BTC",
+    "dex": "core",
+    "hour": "2026-12-04T12",
+    "unit": "hourly"
+   },
+   "params": {
+    "template": "hl.funding@1",
+    "coin": "BTC",
+    "hour": "2026-12-04T12"
+   },
+   "sourceId": "e8163376278707e4e2f8a484e28ca029dbad28e7dd9935d131611e6ebd27c72e",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.coin\"},{\"str\":\"BTC\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"coin\":{\"path\":\"$[0].coin\"},\"n\":{\"path\":\"$.length()\"},\"rate\":{\"path\":\"$[0].fundingRate\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"fundingHistory\\\",\\\"coin\\\":\\\"BTC\\\",\\\"startTime\\\":1796385600000,\\\"endTime\\\":1796389199999}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.rate\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "perp.hyperliquid.funding@1",
+   "catalogParams": {
+    "coin": "ETH",
+    "dex": "core",
+    "hour": "2026-11-30T23",
+    "unit": "hourly"
+   },
+   "params": {
+    "template": "hl.funding@1",
+    "coin": "ETH",
+    "hour": "2026-11-30T23"
+   },
+   "sourceId": "4de72682b31986770ec9c87fd38299a796ce9d7352b3296719727ec9d0ded6e0",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.coin\"},{\"str\":\"ETH\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"coin\":{\"path\":\"$[0].coin\"},\"n\":{\"path\":\"$.length()\"},\"rate\":{\"path\":\"$[0].fundingRate\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"fundingHistory\\\",\\\"coin\\\":\\\"ETH\\\",\\\"startTime\\\":1796079600000,\\\"endTime\\\":1796083199999}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.rate\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "macro.bls@1",
+   "catalogParams": {
+    "access": "keyless",
+    "period": "M10",
+    "series": "CUUR0000SA0",
+    "year": "2026"
+   },
+   "params": {
+    "template": "bls.value@1",
+    "series": "cpi",
+    "month": "2026-10"
+   },
+   "sourceId": "e898b05434d449d0175932cf122d5026752c544fd00a0307a25a005c8ac89ad6",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.status\"},{\"str\":\"REQUEST_SUCCEEDED\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.series\"},{\"str\":\"CUUR0000SA0\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.year\"},{\"str\":\"2026\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"series\":{\"path\":\"$.Results.series[0].seriesID\"},\"status\":{\"path\":\"$.status\"},\"value\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].value\"},\"year\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].year\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0?startyear=2026&endyear=2026\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "macro.bls@1",
+   "catalogParams": {
+    "access": "keyless",
+    "period": "M10",
+    "series": "LNS14000000",
+    "year": "2026"
+   },
+   "params": {
+    "template": "bls.value@1",
+    "series": "unemployment",
+    "month": "2026-10"
+   },
+   "sourceId": "3e0d5ccff728ec268fa911427060650c1b2f93cc4cf8ddb80f0110006a21fac0",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.status\"},{\"str\":\"REQUEST_SUCCEEDED\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.series\"},{\"str\":\"LNS14000000\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.year\"},{\"str\":\"2026\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"series\":{\"path\":\"$.Results.series[0].seriesID\"},\"status\":{\"path\":\"$.status\"},\"value\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].value\"},\"year\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].year\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://api.bls.gov/publicAPI/v2/timeseries/data/LNS14000000?startyear=2026&endyear=2026\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "rates.fomcTarget@1",
+   "catalogParams": {
+    "bound": "upper",
+    "date": "2026-10-29"
+   },
+   "params": {
+    "template": "fed.target@1",
+    "meeting": "2026-10-28",
+    "bound": "upper"
+   },
+   "sourceId": "2f6a6c37ffafe7ce2f56acf1d4f89bdaac22b1f90f2ab085ffb1ad0bfcd5d4de",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.type\"},{\"str\":\"EFFR\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.date\"},{\"str\":\"2026-10-29\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"date\":{\"path\":\"$.refRates[0].effectiveDate\"},\"n\":{\"path\":\"$.refRates.length()\"},\"type\":{\"path\":\"$.refRates[0].type\"},\"value\":{\"path\":\"$.refRates[0].targetRateTo\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-10-29&endDate=2026-10-29\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"ref\":\"r.value\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "rates.fomcTarget@1",
+   "catalogParams": {
+    "bound": "lower",
+    "date": "2026-10-29"
+   },
+   "params": {
+    "template": "fed.target@1",
+    "meeting": "2026-10-28",
+    "bound": "lower"
+   },
+   "sourceId": "834f2fc674ef634059ec80eb987807b5937c87d1dbc4cbcd56e6bd7487082ace",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.type\"},{\"str\":\"EFFR\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.date\"},{\"str\":\"2026-10-29\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"date\":{\"path\":\"$.refRates[0].effectiveDate\"},\"n\":{\"path\":\"$.refRates.length()\"},\"type\":{\"path\":\"$.refRates[0].type\"},\"value\":{\"path\":\"$.refRates[0].targetRateFrom\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-10-29&endDate=2026-10-29\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"ref\":\"r.value\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "treasury.parYield@1",
+   "catalogParams": {
+    "date": "2026-12-03",
+    "tenor": "10Y"
+   },
+   "params": {
+    "template": "treasury.yield@1",
+    "tenor": "10Y",
+    "date": "2026-12-03"
+   },
+   "sourceId": "69eae218ab116e66ae2dfe08df4e1df04e0c0d768ebc72b6f77a6679585dd76a",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.head\"},{\"str\":\"RIFLGFCY10_N.B\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"delimiter\":\",\",\"fields\":{\"head\":{\"col\":\"H15/H15/RIFLGFCY10_N.B\",\"row\":{\"index\":\"0\",\"match\":null}},\"value\":{\"col\":\"H15/H15/RIFLGFCY10_N.B\",\"row\":{\"index\":null,\"match\":{\"col\":\"Unique Identifier: \",\"eq\":\"2026-12-03\"}}}},\"format\":\"csv\",\"header\":true,\"trim\":false},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=12/03/2026&to=12/03/2026&filetype=csv&label=omit&layout=seriescolumn\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "treasury.parYield@1",
+   "catalogParams": {
+    "date": "2026-12-03",
+    "tenor": "1M"
+   },
+   "params": {
+    "template": "treasury.yield@1",
+    "tenor": "1M",
+    "date": "2026-12-03"
+   },
+   "sourceId": "1270eaa9bb74c44c7fea91c0de9961a34357da3a5f6f105b3f70123019299c15",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.head\"},{\"str\":\"RIFLGFCM01_N.B\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"delimiter\":\",\",\"fields\":{\"head\":{\"col\":\"H15/H15/RIFLGFCM01_N.B\",\"row\":{\"index\":\"0\",\"match\":null}},\"value\":{\"col\":\"H15/H15/RIFLGFCM01_N.B\",\"row\":{\"index\":null,\"match\":{\"col\":\"Unique Identifier: \",\"eq\":\"2026-12-03\"}}}},\"format\":\"csv\",\"header\":true,\"trim\":false},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=12/03/2026&to=12/03/2026&filetype=csv&label=omit&layout=seriescolumn\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "rates.reference@1",
+   "catalogParams": {
+    "date": "2026-12-03",
+    "rate": "sofr"
+   },
+   "params": {
+    "template": "rates.overnight@1",
+    "rate": "sofr",
+    "date": "2026-12-03"
+   },
+   "sourceId": "68184233f9b6327886ba5c8b20f2ecfaa2c0f04de8eee9a65a499625017fbbf3",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.type\"},{\"str\":\"SOFR\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.date\"},{\"str\":\"2026-12-03\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"date\":{\"path\":\"$.refRates[0].effectiveDate\"},\"n\":{\"path\":\"$.refRates.length()\"},\"type\":{\"path\":\"$.refRates[0].type\"},\"value\":{\"path\":\"$.refRates[0].percentRate\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate=2026-12-03&endDate=2026-12-03\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"ref\":\"r.value\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "rates.reference@1",
+   "catalogParams": {
+    "date": "2026-12-03",
+    "rate": "effr"
+   },
+   "params": {
+    "template": "rates.overnight@1",
+    "rate": "effr",
+    "date": "2026-12-03"
+   },
+   "sourceId": "c0cc8009ee3ca46f64d1b01e4e8ae6f806c702b33fa8ec34e87d8f225de288b9",
+   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.type\"},{\"str\":\"EFFR\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.date\"},{\"str\":\"2026-12-03\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"date\":{\"path\":\"$.refRates[0].effectiveDate\"},\"n\":{\"path\":\"$.refRates.length()\"},\"type\":{\"path\":\"$.refRates[0].type\"},\"value\":{\"path\":\"$.refRates[0].percentRate\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-12-03&endDate=2026-12-03\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"ref\":\"r.value\"},\"v\":\"1\"}"
+  }
+ ]
+}

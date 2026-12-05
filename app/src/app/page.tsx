@@ -18,8 +18,9 @@ export default function Home() {
         </h1>
 
         <p className="mt-[24px] text-[15px] md:text-[17px] leading-[1.6] text-text-dim max-w-[66ch]">
-          Each market binds one data point when it is created: here, the close of a Hyperliquid candle. When the
-          candle closes, Molpha nodes fetch it and sign it. Anyone can submit that attestation, and the resolver
+          Each market binds one data point when it is created: a Hyperliquid candle close or funding hour, a CPI or
+          jobs release, an FOMC decision, a Treasury yield or SOFR. Once the value is out, Molpha nodes fetch it and
+          sign it. Anyone can submit that attestation, and the resolver
           program, which owns the pm-AMM market, checks the source, the signatures, the timestamp and the rule
           before it settles YES or NO.
         </p>
@@ -50,7 +51,7 @@ export default function Home() {
           <Step
             tag="02 — Trade"
             title="pm-AMM until the close"
-            body="Trading, liquidity and redemption are pm-AMM's own. Trading stops when the candle closes; the outcome is not known to anyone before that."
+            body="Trading, liquidity and redemption are pm-AMM's own. Trading stops before the data point is fixed or published; the outcome is not known to anyone before that."
           />
           <Step
             tag="03 — Settle"

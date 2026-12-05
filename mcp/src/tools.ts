@@ -10,11 +10,21 @@ import {
   DEFAULT_MIN_SIGNATURES,
   evaluateRule,
   fromBase64,
-  HL_INTERVAL_MS,
-  hlCandleClose,
+  BLS_SERIES,
+  buildSource,
   checkBinding,
+  CPI_RELEASES,
+  describeParams,
+  EMPLOYMENT_RELEASES,
+  FOMC_MEETINGS,
+  HL_CANDLE_CLOSE,
+  HL_INTERVAL_MS,
+  latestPublished,
+  OVERNIGHT_RATES,
+  recognizeSource,
+  TEMPLATE_IDS,
+  TENORS,
   keypairMessageSigner,
-  lastClosedCandleStart,
   MARKET_INTERVALS,
   MAX_HORIZON_SECS,
   MIN_FALLBACK_DELAY_SECS,
@@ -38,7 +48,9 @@ import {
   templateMarketSpec,
   toBase64,
   type GatewayAttestation,
+  type MarketSpec,
   type MarketSummary,
+  type TemplateParams,
   type UnsignedTransaction,
 } from "@molpha/pm-markets";
 import { formatInt256Decimal, hexToBytes } from "@molpha/sdk";
@@ -75,7 +87,8 @@ import {
 } from "./markets.js";
 import { toolHandler } from "./result.js";
 
-export const TEMPLATE_ID = "hl.candle.close@1";
+/** The default template, for callers that name none. */
+export const TEMPLATE_ID = HL_CANDLE_CLOSE;
 
 // ---- Schemas -------------------------------------------------------------------------------------
 
@@ -99,7 +112,7 @@ export const marketSummarySchema = () =>
     collateralMint: z.string(),
     yesMint: z.string(),
     noMint: z.string(),
-    rule: z.string().describe("The settlement rule, e.g. `value > 67.16` (the candle close): YES when it holds."),
+    rule: z.string().describe("The settlement rule, e.g. `value > 67.16` (the template's value, e.g. a candle close): YES when it holds."),
     ruleOp: z.enum(["gt", "gte", "lt", "lte", "eq"]),
     threshold: z.string(),
     minSignatures: z.number().int(),
@@ -235,8 +248,9 @@ const templatesOutput = z.object({
       id: z.string(),
       title: z.string(),
       description: z.string(),
-      value: z.object({ type: z.string(), decimals: z.number().int() }),
-      params: z.array(z.object({ name: z.string(), description: z.string() })),
+      family: z.string(),
+      value: z.object({ type: z.string(), decimals: z.number().int(), unit: z.string() }),
+      params: z.array(z.object({ name: z.string(), description: z.string(), values: z.array(z.string()).optional() })),
     }),
   ),
   rules: z.object({
@@ -246,8 +260,13 @@ const templatesOutput = z.object({
     maxHorizonSecs: z.number().int(),
     minSignatures: z.object({ floor: z.number().int(), default: z.number().int(), max: z.number().int() }),
     initialYesPct: z.object({ min: z.number(), max: z.number(), default: z.number() }),
-    settleDelaySecs: z.number().int().describe("observe_after = close + this."),
-    fallbackDelaySecs: z.number().int().describe("fallback_after = observe_after + this."),
+    settleDelaySecs: z.number().int().describe("observe_after is at least close + this; templates whose value is published later (BLS, Fed, H.15, SOFR) set it to the publication time. preview_market shows each market's times."),
+    fallbackDelaySecs: z.number().int().describe("fallback_after is at least observe_after + this (3 days for BLS and rates templates)."),
+    calendars: z.object({
+      cpiReleases: z.record(z.string()).describe("BLS CPI release date (08:30 ET) by reference month."),
+      employmentReleases: z.record(z.string()).describe("BLS Employment Situation release date (08:30 ET) by reference month."),
+      fomcMeetings: z.array(z.string()).describe("Last day of each scheduled FOMC meeting (statement 14:00 ET)."),
+    }),
   }),
   deployment: z.object({ resolverProgram: z.string(), pmAmmProgram: z.string(), collateralMint: z.string(), molphaProgram: z.string(), gateway: z.string() }),
   signer: z.string().nullable().describe("This server's OWNER_KEYPAIR address, or null (write tools then need `owner`)."),
@@ -270,7 +289,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
     {
       title: "List prediction-market templates",
       description:
-        "The templates create_market builds markets from, the limits a new market must meet, this server's deployment, signer and caps. Each template's source names one exact data point (a Hyperliquid candle by its start time), so the outcome cannot depend on when the market is resolved. Read only.",
+        "The templates create_market builds markets from (Hyperliquid candle closes and funding rates; BLS CPI, CPI inflation and unemployment; the Fed funds target after an FOMC meeting; Treasury yields; SOFR and EFFR), the release calendars they use, the limits a new market must meet, this server's deployment, signer and caps. Each template's source names one exact data point, so the outcome cannot depend on when the market is resolved, and trading stops before that value can be known. Read only.",
       inputSchema: {},
       outputSchema: templatesOutput,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -278,7 +297,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
     toolHandler(templatesOutput, async () => {
       await checkDeployment(ctx);
       return {
-        templates: TEMPLATES.map((t) => ({ ...t, value: { ...t.value }, params: t.params.map((p) => ({ ...p })) })),
+        templates: TEMPLATES.map((t) => ({ ...t, value: { ...t.value }, params: t.params.map((p) => ({ ...p, ...(p.values ? { values: [...p.values] } : {}) })) })),
         rules: {
           intervals: [...MARKET_INTERVALS],
           ops: RULE_OPS.map((op) => ({ op, meaning: RULE_LABEL[op] })),
@@ -288,6 +307,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
           initialYesPct: { min: 1, max: 99, default: 50 },
           settleDelaySecs: MIN_SETTLE_SECS,
           fallbackDelaySecs: MIN_FALLBACK_DELAY_SECS,
+          calendars: { cpiReleases: { ...CPI_RELEASES }, employmentReleases: { ...EMPLOYMENT_RELEASES }, fomcMeetings: [...FOMC_MEETINGS] },
         },
         deployment: deployment(ctx),
         signer: ctx.signer?.publicKey.toBase58() ?? null,
@@ -451,24 +471,42 @@ function registerQuoteMarketTrade(server: McpServer, ctx: Context): void {
 // ---- Write tools ---------------------------------------------------------------------------------
 
 export const createInputs = {
-  coin: z.string().describe("Hyperliquid perp name, e.g. SOL, BTC, ETH."),
-  interval: z.enum(MARKET_INTERVALS).describe("Candle length. The market settles on this candle's close."),
+  template: z.enum(TEMPLATE_IDS).optional().describe("The data point the market settles on (list_market_templates). Default hl.candle.close@1. Each template takes its own parameters below."),
+  coin: z.string().optional().describe("hl.candle.close@1, hl.funding@1: Hyperliquid perp name, e.g. SOL, BTC, ETH."),
+  interval: z.enum(MARKET_INTERVALS).optional().describe("hl.candle.close@1: candle length. The market settles on this candle's close."),
   closesAt: z
     .union([z.number().int(), z.string()])
     .optional()
-    .describe("When the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
-  op: z.enum(RULE_OPS).describe("gt: close above threshold. gte, lt, lte, eq likewise. YES when the rule holds."),
-  threshold: z.string().describe('Price threshold in USD, at most 4 decimals, e.g. "67.16".'),
+    .describe("hl.candle.close@1: when the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
+  hour: z.string().optional().describe("hl.funding@1: the UTC hour whose settled funding rate decides, YYYY-MM-DDTHH (e.g. 2026-12-10T00)."),
+  series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level) or unemployment (rate, percent)."),
+  month: z.string().optional().describe("bls.value@1, bls.cpiYoy@1: the reference month, YYYY-MM (one with a scheduled release, see calendars)."),
+  meeting: z.string().optional().describe("fed.target@1: last day of a scheduled FOMC meeting, YYYY-MM-DD (see calendars)."),
+  bound: z.enum(["upper", "lower"]).optional().describe("fed.target@1: upper or lower bound of the target range."),
+  tenor: z.enum(TENORS).optional().describe("treasury.yield@1: 1M to 30Y."),
+  rate: z.enum(OVERNIGHT_RATES).optional().describe("rates.overnight@1: sofr or effr."),
+  date: z.string().optional().describe("treasury.yield@1, rates.overnight@1: the business day, YYYY-MM-DD."),
+  op: z.enum(RULE_OPS).describe("gt: value above threshold. gte, lt, lte, eq likewise. YES when the rule holds."),
+  threshold: z.string().describe('Threshold in the template\'s unit with at most its decimals: USD for a candle ("67.16"), a fraction per hour for funding ("0.0000125"), percent for rates and CPI YoY ("2.8"), the index level for CPI-U.'),
   minSignatures: z.number().int().min(MIN_SIGNATURES_FLOOR).max(64).optional().describe(`Node signatures a resolving round needs. Default ${DEFAULT_MIN_SIGNATURES}.`),
   initialYesPct: z.number().min(1).max(99).optional().describe("Starting YES price in percent. Default 50."),
-  name: z.string().optional().describe("Market name, 64 bytes at most. Default e.g. `SOL 1h close above 67.16?`."),
-  fallbackResolver: z.string().optional().describe("Wallet that may settle either side if no round resolves the market within a day of observe_after. Default: the creating wallet."),
+  name: z.string().optional().describe("Market name, 64 bytes at most. Default e.g. `SOL 1h close above 67.16?` or `CPI YoY, Nov 2026 above 2.8?`."),
+  fallbackResolver: z.string().optional().describe("Wallet that may settle either side if no round resolves the market by fallback_after (1 day after resolvable-from, 3 days for BLS and rates templates). Default: the creating wallet."),
 };
 
 export interface CreateArgs {
-  coin: string;
-  interval: (typeof MARKET_INTERVALS)[number];
+  template?: (typeof TEMPLATE_IDS)[number];
+  coin?: string;
+  interval?: (typeof MARKET_INTERVALS)[number];
   closesAt?: number | string;
+  hour?: string;
+  series?: keyof typeof BLS_SERIES;
+  month?: string;
+  meeting?: string;
+  bound?: "upper" | "lower";
+  tenor?: (typeof TENORS)[number];
+  rate?: (typeof OVERNIGHT_RATES)[number];
+  date?: string;
   op: (typeof RULE_OPS)[number];
   threshold: string;
   minSignatures?: number;
@@ -488,34 +526,48 @@ export function parseClosesAt(value: number | string | undefined): number | unde
 }
 
 /** A market spec from template parameters only: nothing else can reach the bound source. */
-export function specFor(args: CreateArgs, creator: web3.PublicKey, collateralMint: web3.PublicKey, nowSecs: number) {
-  const closesAt = parseClosesAt(args.closesAt);
-  let candleStartMs: number | undefined;
-  if (closesAt === undefined) {
-    // The next candle that closes at least MIN_LEAD_SECS from now.
-    candleStartMs = nextCandleStart(args.interval, nowSecs * 1000);
-    while ((candleStartMs + HL_INTERVAL_MS[args.interval]) / 1000 < nowSecs + MIN_LEAD_SECS) candleStartMs += HL_INTERVAL_MS[args.interval];
-  }
+export function specFor(args: CreateArgs, creator: web3.PublicKey, collateralMint: web3.PublicKey, nowSecs: number): MarketSpec {
+  const template = args.template ?? HL_CANDLE_CLOSE;
+  const terms = {
+    op: args.op,
+    threshold: args.threshold,
+    ...(args.minSignatures !== undefined ? { minSignatures: args.minSignatures } : {}),
+    ...(args.initialYesPct !== undefined ? { initialPriceBps: Math.round(args.initialYesPct * 100) } : {}),
+    ...(args.name !== undefined ? { name: args.name } : {}),
+    fallbackResolver: args.fallbackResolver ? pubkey(args.fallbackResolver, "fallbackResolver") : creator,
+    collateralMint,
+  };
   try {
+    if (template !== HL_CANDLE_CLOSE) {
+      const { coin, hour, series, month, meeting, bound, tenor, rate, date } = args;
+      const raw = Object.fromEntries(Object.entries({ template, coin: coin?.trim().toUpperCase(), hour, series, month, meeting, bound, tenor, rate, date }).filter(([, v]) => v !== undefined));
+      return templateMarketSpec({ ...terms, params: raw as unknown as TemplateParams }, nowSecs);
+    }
+    if (!args.coin || !args.interval) throw new MarketError("invalid_input", "hl.candle.close@1 needs coin and interval");
+    const interval = args.interval;
+    const closesAt = parseClosesAt(args.closesAt);
+    let candleStartMs: number | undefined;
+    if (closesAt === undefined) {
+      // The next candle that closes at least MIN_LEAD_SECS from now.
+      candleStartMs = nextCandleStart(interval, nowSecs * 1000);
+      while ((candleStartMs + HL_INTERVAL_MS[interval]) / 1000 < nowSecs + MIN_LEAD_SECS) candleStartMs += HL_INTERVAL_MS[interval];
+    }
     return templateMarketSpec(
-      {
-        coin: args.coin,
-        interval: args.interval,
-        ...(closesAt !== undefined ? { closesAt } : { candleStartMs: candleStartMs! }),
-        op: args.op,
-        threshold: args.threshold,
-        ...(args.minSignatures !== undefined ? { minSignatures: args.minSignatures } : {}),
-        ...(args.initialYesPct !== undefined ? { initialPriceBps: Math.round(args.initialYesPct * 100) } : {}),
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        fallbackResolver: args.fallbackResolver ? pubkey(args.fallbackResolver, "fallbackResolver") : creator,
-        collateralMint,
-      },
+      { ...terms, coin: args.coin, interval, ...(closesAt !== undefined ? { closesAt } : { candleStartMs: candleStartMs! }) },
       nowSecs,
     );
   } catch (error) {
     if (error instanceof MarketError) throw error;
     throw new MarketError("invalid_input", error instanceof Error ? error.message : String(error));
   }
+}
+
+/** The template and parameters a spec's source was built from (always one: specFor only builds templates). */
+export function templateOf(spec: MarketSpec) {
+  const match = recognizeSource(spec.source.bytes);
+  if (!match) throw new Error("internal: a template spec's source is not recognised");
+  const { template, ...templateParams } = match.params;
+  return { template, templateParams, match };
 }
 
 const createOutput = z.object({
@@ -543,11 +595,11 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
     {
       title: "Create a prediction market from a template",
       description:
-        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a Hyperliquid perp (`coin`), a candle (`interval`, `closesAt`) and a rule (`op`, `threshold`). The template builds the source with the candle's start time inside it, so the market settles on that one candle's close and cannot be left unpinned. Trading stops when the candle closes; anyone can settle it from a minute later with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
+        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or funding hour, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the hour ends, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Collateral to deposit as liquidity in the same transaction, e.g. "50". Default none.'),
-        allowDuplicate: z.boolean().optional().describe("Create even if a market with the same candle and rule exists (duplicate_market otherwise). Default false: trade the existing one instead."),
+        allowDuplicate: z.boolean().optional().describe("Create even if a market with the same data point and rule exists (duplicate_market otherwise). Default false: trade the existing one instead."),
         owner: ownerInput,
         dryRun: dryRunInput,
       },
@@ -565,7 +617,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
         if (dupes.length > 0) {
           throw new MarketError(
             "duplicate_market",
-            `A market on the same candle and rule exists (${dupes[0]!.market}): trade it instead of splitting liquidity, or pass allowDuplicate: true.`,
+            `A market on the same data point and rule exists (${dupes[0]!.market}): trade it instead of splitting liquidity, or pass allowDuplicate: true.`,
             { duplicates: dupes },
           );
         }
@@ -578,6 +630,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
       }
       const { blockhash, lastValidBlockHeight } = await ctx.connection.getLatestBlockhash("confirmed");
       const tx = await buildCreateMarket(ctx.connection, ctx.config.resolverProgram, s.wallet, spec, { blockhash, lastValidBlockHeight: BigInt(lastValidBlockHeight) }, liquidity);
+      const t = templateOf(spec);
       const summary = {
         market: tx.market,
         marketId: tx.marketId,
@@ -585,8 +638,8 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
         sourceId: tx.sourceId,
         name: tx.name,
         rule: `value ${RULE_SYMBOL[args.op]} ${args.threshold.trim()}`,
-        template: TEMPLATE_ID,
-        templateParams: { coin: args.coin.trim().toUpperCase(), interval: args.interval, candleStartMs: tx.endTs * 1000 - HL_INTERVAL_MS[args.interval] },
+        template: t.template,
+        templateParams: t.templateParams,
         closesAt: iso(tx.endTs),
         resolvableFrom: iso(tx.observeAfter),
         fallbackAfter: iso(tx.fallbackAfter),
@@ -601,10 +654,10 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
 }
 
 
-/** Bound markets on the same source (so the same candle) with the same rule: a new one would split liquidity. */
-async function duplicatesOf(ctx: Context, spec: ReturnType<typeof specFor>) {
+/** Bound markets on the same source (so the same data point) with the same rule: a new one would split liquidity. */
+async function duplicatesOf(ctx: Context, spec: MarketSpec) {
   const sourceId = Buffer.from(spec.source.id).toString("hex");
-  const threshold = formatInt256Decimal(spec.threshold, 4);
+  const threshold = formatInt256Decimal(spec.threshold, templateOf(spec).match.decimals);
   const all = await ctx.listMarkets(ctx.connection, ctx.config.resolverProgram, ctx.now());
   return all
     .filter((m) => m.sourceId.replace(/^0x/, "") === sourceId && m.ruleOp === spec.ruleOp && m.threshold === threshold)
@@ -624,8 +677,14 @@ const previewOutput = z.object({
   fallbackResolver: z.string().nullable().describe("Default: the creating wallet (null when none is known yet)."),
   minSignatures: z.number().int(),
   currentValue: z
-    .object({ ok: z.boolean(), candleClosedAt: z.string(), display: z.string().optional(), reason: z.string().optional() })
-    .describe("The latest closed candle of the same coin and interval, read through the gateway for free (the market's own candle has not closed yet)."),
+    .object({
+      ok: z.boolean(),
+      dataPoint: z.string().nullable().describe("The latest published data point of the same series, e.g. the last closed candle or last released month; null when none is known."),
+      candleClosedAt: z.string().optional(),
+      display: z.string().optional(),
+      reason: z.string().optional(),
+    })
+    .describe("The series' latest published value, read through the gateway for free (the market's own data point is not out yet)."),
   duplicates: z.array(z.object({ market: z.string(), name: z.string(), status: z.string(), yesPrice: z.number(), pinned: z.boolean() })),
   cost: z.object({
     wallet: z.string().nullable(),
@@ -642,7 +701,7 @@ function registerPreviewMarket(server: McpServer, ctx: Context): void {
     {
       title: "Preview a market before creating it",
       description:
-        "Compile template parameters (the same as create_market) into the exact market spec and check it, without signing or paying: name, rule, the bound source and its times; the current value of that series (the latest closed candle, through the gateway's free preview) so the person can judge the threshold; existing markets on the same candle and rule (create_market refuses those); and the cost: SOL the create transaction takes (simulated for `owner` or this server's signer), the liquidity, and the round price at resolve time. Show this to the person and get their confirmation before create_market. Read only.",
+        "Compile template parameters (the same as create_market) into the exact market spec and check it, without signing or paying: name, rule, the bound source and its times; the current value of that series (the latest closed candle, settled hour, released month or published day, through the gateway's free preview) so the person can judge the threshold; existing markets on the same data point and rule (create_market refuses those); and the cost: SOL the create transaction takes (simulated for `owner` or this server's signer), the liquidity, and the round price at resolve time. Show this to the person and get their confirmation before create_market. Read only.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Liquidity to include in the cost, e.g. "50". Default none.'),
@@ -659,15 +718,20 @@ function registerPreviewMarket(server: McpServer, ctx: Context): void {
       const spec = specFor(args, wallet ?? ctx.config.resolverProgram, ctx.config.collateralMint, nowSecs);
       const decimals = await mintDecimals(ctx.connection, ctx.config.collateralMint);
       const liquidity = args.liquidityUsdc ? toAtomic(args.liquidityUsdc, decimals, "liquidityUsdc") : 0n;
-      const coin = args.coin.trim().toUpperCase();
+      const t = templateOf(spec);
 
-      const lastStart = lastClosedCandleStart(args.interval, nowSecs * 1000);
-      const latest = hlCandleClose(coin, args.interval, lastStart);
-      const pv = await previewSource(ctx.config.gatewayUrl, latest.bytes);
-      const currentValue = {
-        candleClosedAt: iso((lastStart + HL_INTERVAL_MS[args.interval]) / 1000),
-        ...(pv.ok ? { ok: true, display: pv.display } : { ok: false, reason: pv.reason }),
-      };
+      const latest = latestPublished(t.match.params, nowSecs);
+      let currentValue: { ok: boolean; dataPoint: string | null; candleClosedAt?: string; display?: string; reason?: string };
+      if (!latest) {
+        currentValue = { ok: false, dataPoint: null, reason: "no earlier data point of this series is in the calendars" };
+      } else {
+        const pv = await previewSource(ctx.config.gatewayUrl, buildSource(latest).bytes);
+        currentValue = {
+          dataPoint: describeParams(latest),
+          ...(latest.template === HL_CANDLE_CLOSE ? { candleClosedAt: iso((latest.candleStartMs + HL_INTERVAL_MS[latest.interval]) / 1000) } : {}),
+          ...(pv.ok ? { ok: true, display: pv.display } : { ok: false, reason: pv.reason }),
+        };
+      }
 
       const [duplicates, round] = await Promise.all([
         duplicatesOf(ctx, spec),
@@ -692,8 +756,8 @@ function registerPreviewMarket(server: McpServer, ctx: Context): void {
       return {
         name: spec.name,
         rule: `value ${RULE_SYMBOL[args.op]} ${args.threshold.trim()}`,
-        template: TEMPLATE_ID,
-        templateParams: { coin, interval: args.interval, candleStartMs: spec.endTs * 1000 - HL_INTERVAL_MS[args.interval] },
+        template: t.template,
+        templateParams: t.templateParams,
         sourceId: `0x${Buffer.from(spec.source.id).toString("hex")}`,
         source: JSON.parse(new TextDecoder().decode(spec.source.bytes)) as Record<string, unknown>,
         closesAt: iso(spec.endTs),
@@ -800,7 +864,7 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
     {
       title: "Resolve a prediction market with a Molpha round",
       description:
-        "Settle a pinned market whose candle has closed, with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free, pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, and one before its resolvable-from time. Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
+        "Settle a pinned market whose data point is out (from its resolvableFrom time), with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free, pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, and one before its resolvable-from time. Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
       inputSchema: {
         market: marketInput,
         attestation: z

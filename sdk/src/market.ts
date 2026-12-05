@@ -130,12 +130,30 @@ function initArgs(spec: MarketSpec) {
   };
 }
 
+/**
+ * Instruction data for `name` with Anchor's own layout, in a buffer that fits it. Anchor's instruction
+ * coder encodes into a fixed 1000-byte buffer, which `init_binding` outgrows once the preimage passes
+ * ~900 bytes (CPI YoY's is 961; the program takes up to 2048).
+ */
+export function encodeInstructionData(program: Program, name: string, args: Record<string, unknown>): Buffer {
+  const layouts = (program.coder.instruction as unknown as { ixLayouts?: Map<string, { discriminator: number[]; layout: { encode(src: unknown, b: Buffer): number } }> }).ixLayouts;
+  const enc = layouts?.get(name);
+  if (!enc) throw new Error(`no instruction layout for ${name}`);
+  const buf = Buffer.alloc(16_384);
+  const len = enc.layout.encode(args, buf);
+  return Buffer.concat([Buffer.from(enc.discriminator), buf.subarray(0, len)]);
+}
+
 export async function initBindingInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec) {
   const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
-  return program.methods
-    .initBinding!(initArgs(spec))
+  const args = initArgs(spec);
+  // Accounts from Anchor's builder (on a one-byte preimage it can encode), data at full size.
+  const ix = await program.methods
+    .initBinding!({ ...args, sourcePreimage: Buffer.alloc(1) })
     .accountsStrict({ creator, market: a.market, binding: a.binding, systemProgram: web3.SystemProgram.programId })
     .instruction();
+  ix.data = encodeInstructionData(program, "initBinding", { args });
+  return ix;
 }
 
 export async function createMarketInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec) {

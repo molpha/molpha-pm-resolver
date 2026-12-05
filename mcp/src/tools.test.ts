@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { web3 } from "@anchor-lang/core";
-import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, toBase64 } from "@molpha/pm-markets";
+import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, TEMPLATE_IDS, toBase64 } from "@molpha/pm-markets";
 import { resetCounters } from "./markets.js";
 import { harness, marketFixture, MINT, NOW, stubFetch, type Harness } from "./test-helpers.js";
 import { parseClosesAt, specFor, TOOL_NAMES } from "./tools.js";
@@ -43,7 +43,10 @@ test("lists exactly the market tools, and reports its signer", async () => {
   const t = await h.call("list_market_templates", {});
   assert.equal(t.ok, true, JSON.stringify(t.value));
   assert.equal(t.value.signer, owner.publicKey.toBase58());
-  assert.deepEqual((t.value.templates as Array<{ id: string }>).map((x) => x.id), ["hl.candle.close@1"]);
+  assert.deepEqual((t.value.templates as Array<{ id: string }>).map((x) => x.id), [...TEMPLATE_IDS]);
+  const rules = t.value.rules as { calendars: { cpiReleases: Record<string, string>; fomcMeetings: string[] } };
+  assert.equal(rules.calendars.cpiReleases["2026-11"], "2026-12-10");
+  assert.ok(rules.calendars.fomcMeetings.includes("2026-12-09"));
 });
 
 describe("market specs come from template parameters only", () => {
@@ -156,12 +159,56 @@ describe("create_market with OWNER_KEYPAIR", () => {
   });
 });
 
+describe("templates beyond candles", () => {
+  test("preview_market: CPI YoY closes before the release, settles after it, and previews the last released month", async () => {
+    const r = await h.call("preview_market", { template: "bls.cpiYoy@1", month: "2026-11", op: "gt", threshold: "2.8" });
+    assert.equal(r.ok, true, JSON.stringify(r.value));
+    assert.equal(r.value.template, "bls.cpiYoy@1");
+    assert.deepEqual(r.value.templateParams, { month: "2026-11" });
+    assert.equal(r.value.name, "CPI YoY, Nov 2026 above 2.8?");
+    assert.equal(r.value.closesAt, "2026-12-10T13:20:00.000Z", "10 minutes before 08:30 EST on 2026-12-10");
+    assert.equal(r.value.resolvableFrom, "2026-12-10T13:35:00.000Z");
+    assert.equal(r.value.fallbackAfter, "2026-12-13T13:35:00.000Z");
+    assert.equal((r.value.currentValue as { dataPoint: string }).dataPoint, "CPI YoY, Oct 2026");
+    const asked = JSON.stringify(h.rec.gateway.find((g) => g.path === "/v1/source/preview")!.body);
+    assert.ok(asked.includes("CUUR0000SA0?startyear=2025&endyear=2026") && asked.includes("M10"), asked.slice(0, 300));
+  });
+
+  test("create_market: a Fed target market is pinned; parameters a template refuses are invalid_input", async () => {
+    const ok = await h.call("create_market", { template: "fed.target@1", meeting: "2026-12-09", bound: "upper", op: "lte", threshold: "3.75", dryRun: true });
+    assert.equal(ok.ok, true, JSON.stringify(ok.value));
+    assert.deepEqual(ok.value.templateParams, { meeting: "2026-12-09", bound: "upper" });
+    assert.equal(ok.value.closesAt, "2026-12-09T18:50:00.000Z");
+    const bad: [Record<string, unknown>, RegExp][] = [
+      [{ template: "fed.target@1", meeting: "2026-12-10", bound: "upper" }, /not the last day of a scheduled FOMC meeting/],
+      [{ template: "treasury.yield@1", tenor: "10Y", date: "2026-12-05" }, /weekend/],
+      [{ template: "bls.cpiYoy@1", month: "2026-10" }, /trading would close at 2026-11-10/],
+      [{ template: "hl.candle.close@1" }, /needs coin and interval/],
+    ];
+    for (const [args, re] of bad) {
+      const r = await h.call("create_market", { op: "gt", threshold: "1", ...args, dryRun: true });
+      assert.equal(r.value.code, "invalid_input", JSON.stringify(args));
+      assert.match(String(r.value.message), re);
+    }
+    const fund = await h.call("preview_market", { template: "hl.funding@1", coin: "btc", hour: "2026-12-04T18", op: "lt", threshold: "0" });
+    assert.equal(fund.ok, true, JSON.stringify(fund.value));
+    assert.deepEqual(fund.value.templateParams, { coin: "BTC", hour: "2026-12-04T18" });
+    assert.equal(fund.value.closesAt, "2026-12-04T19:00:00.000Z");
+    assert.equal(h.rec.sent.length, 0);
+  });
+});
+
 describe("preview_market and duplicates", () => {
   test("compiles the spec, reads the latest closed candle, and prices the create and the round, sending nothing", async () => {
     const r = await h.call("preview_market", { ...createArgs, liquidityUsdc: "50" });
     assert.equal(r.ok, true, JSON.stringify(r.value));
     assert.equal(r.value.rule, "value > 67.16");
-    assert.deepEqual(r.value.currentValue, { ok: true, display: "65.998", candleClosedAt: new Date(NOW * 1000).toISOString() });
+    assert.deepEqual(r.value.currentValue, {
+      ok: true,
+      display: "65.998",
+      dataPoint: "SOL 1h close, 2026-12-04 16:00 UTC",
+      candleClosedAt: new Date(NOW * 1000).toISOString(),
+    });
     const asked = h.rec.gateway.find((g) => g.path === "/v1/source/preview")!.body as { source: { request: { body: { req: { startTime: number } } } } };
     assert.equal(JSON.stringify(asked).includes(String((NOW - 3600) * 1000)), true, "the preview reads the 1h candle that closed at NOW");
     assert.deepEqual(r.value.duplicates, []);

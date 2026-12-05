@@ -105,3 +105,35 @@ test("fixtures/app_create_legacy.json is current (the Rust suite runs it)", asyn
   const { goldenLegacyCreate, LEGACY_GOLDEN_PATH } = await import("./legacy-golden");
   assert.deepEqual(await goldenLegacyCreate(), JSON.parse(readFileSync(LEGACY_GOLDEN_PATH, "utf8")));
 });
+
+test("every template: the create form's spec fits one v1 transaction and the legacy split, preimage whole", async () => {
+  const { buildSpec } = await import("./create");
+  const { LEGACY_MAX_TRANSACTION_SIZE, createMarketLegacyTransactions } = await import("./market");
+  const now = Date.UTC(2026, 11, 5, 12) / 1000;
+  const conn = new web3.Connection("http://127.0.0.1:8899");
+  const program = resolverProgram(conn);
+  const coder = program.coder.instruction as BorshInstructionCoder;
+  const creator = web3.Keypair.generate().publicKey;
+  const base = { minSignatures: 3, fallback: creator.toBase58(), name: "", priceBps: 5000, liquidity: 0, collateralMint: web3.Keypair.generate().publicKey };
+  const cases: [Record<string, unknown>, string][] = [
+    [{ template: "hl.candle.close@1", coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17) }, "63.5"],
+    [{ template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }, "0.0000125"],
+    [{ template: "bls.value@1", series: "unemployment", month: "2026-12" }, "4.5"],
+    [{ template: "bls.cpiYoy@1", month: "2026-11" }, "3.1"],
+    [{ template: "fed.target@1", meeting: "2026-12-09", bound: "upper" }, "3.75"],
+    [{ template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07" }, "4.25"],
+    [{ template: "rates.overnight@1", rate: "sofr", date: "2026-12-07" }, "3.9"],
+  ];
+  for (const [params, threshold] of cases) {
+    const spec = buildSpec({ ...base, params, op: "gt", threshold }, 7n, now);
+    assert.ok(spec.observeAfter! > spec.endTs && spec.fallbackAfter! > spec.observeAfter!, String(params.template));
+    const { instructions, size } = await createMarketV1Message(program, creator, spec, { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: BigInt(0) });
+    const init = coder.decode(instructions.find((ix) => ix.programId.equals(program.programId))!.data);
+    assert.equal(init?.name, "initBinding");
+    assert.deepEqual(new Uint8Array((init!.data as { args: { sourcePreimage: Buffer } }).args.sourcePreimage), spec.source.bytes, String(params.template));
+    const txs = await createMarketLegacyTransactions(program, creator, spec, "11111111111111111111111111111111", []);
+    const sizes = txs.map((t) => 1 + 64 + t.serializeMessage().length);
+    assert.ok(sizes.every((s) => s <= LEGACY_MAX_TRANSACTION_SIZE), `${params.template} legacy sizes ${sizes}`);
+    console.log(`${params.template}: preimage ${spec.source.bytes.length} B, v1 ${size} B, legacy ${sizes.join(" / ")} B`);
+  }
+});

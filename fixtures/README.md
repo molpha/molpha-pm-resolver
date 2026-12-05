@@ -38,3 +38,17 @@ builds them (`keeper/src/market.ts`, `pnpm golden`), with placeholder creator an
 addresses, and the v1 wire size `@solana/kit` computed (1763). The Rust test
 `keeper_built_v1_create_matches_and_runs` checks both instructions equal the Rust builders byte for
 byte, that `solana-message` computes the same v1 size, and that the transaction creates the market.
+
+## `catalog_golden.json`
+
+Canonical sources from the Molpha Data catalog (molpha-data `af109f4`, `catalog.Builder.Build`
+with no chain access) for the templates the resolver shares with it: `perp.hyperliquid.funding`
+(settled hour), `macro.bls` (`access=keyless`), `rates.fomcTarget`, `treasury.parYield` and
+`rates.reference`. Each case gives the catalog parameters, the resolver template parameters that
+must build the same bytes, the canonical JSON and the source id. `sdk/src/catalog.test.ts` and the
+app's catalog test build every case and compare. To regenerate, build each case with the catalog's
+`Registry.Get` + `Builder.Build` and write `Source.Canonical` and `Source.ID`.
+
+Every case was previewed on `gateway.molpha.io` on 2026-12-05 and read a value. The H.15 CSV
+(`treasury.parYield`) failed with "csv has no header row" on the first request for a new date and
+read fine on every request after it.

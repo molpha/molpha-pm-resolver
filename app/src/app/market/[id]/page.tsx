@@ -164,7 +164,7 @@ export default function MarketPage({ params }: { params: Promise<{ id: string }>
                         })}
                       </p>
                       <p className="text-[11px] text-muted/60 font-mono mt-[4px]">
-                        Trading is closed. Any keeper can now submit the Molpha attestation for the candle.
+                        Trading is closed. Any keeper can submit the Molpha attestation once the data point is out.
                       </p>
                     </div>
 
