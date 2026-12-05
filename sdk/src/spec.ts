@@ -55,6 +55,12 @@ export function randomMarketId(): bigint {
 }
 
 /** The first candle start whose close is at least `MIN_LEAD_SECS` + 5 min from now. */
+/** Start (ms) of the latest candle of `interval` that has closed by `nowMs`. */
+export function lastClosedCandleStart(interval: MarketInterval, nowMs = Date.now()): number {
+  const len = HL_INTERVAL_MS[interval];
+  return Math.floor(nowMs / len) * len - len;
+}
+
 export function nextCandleStart(interval: MarketInterval, nowMs = Date.now()): number {
   const len = HL_INTERVAL_MS[interval];
   let start = Math.floor(nowMs / len) * len;

@@ -17,6 +17,7 @@ import {
   keypairMessageSigner,
   MOLPHA_IDL,
   preflight,
+  listMarkets,
   readMarket,
   readX402Pricing,
   signedWire,
@@ -58,6 +59,8 @@ export interface Context {
   now(): number;
   /** The market reader; tests swap it for a fixture. */
   readMarket: typeof readMarket;
+  /** Every bound market (list_markets, duplicate checks); tests swap it too. */
+  listMarkets: typeof listMarkets;
 }
 
 export function createContext(config: Config): Context {
@@ -71,7 +74,7 @@ export function createContext(config: Config): Context {
     programId: config.molphaProgram.toBase58(),
     idl: MOLPHA_IDL as unknown as Idl as NonNullable<MolphaSDKOptions["idl"]>,
   });
-  return { config, connection, ...(signer ? { signer } : {}), sdk, now: () => Math.floor(Date.now() / 1000), readMarket };
+  return { config, connection, ...(signer ? { signer } : {}), sdk, now: () => Math.floor(Date.now() / 1000), readMarket, listMarkets };
 }
 
 export const x402Context = (ctx: Context): X402Context => ({
@@ -241,13 +244,15 @@ export function recordRoundSpend(atomic: bigint): void {
 
 /**
  * Simulates wire bytes of any version through JSON-RPC (web3.js cannot read v1 messages). Unsigned bytes
- * skip signature checks; signed bytes are checked.
+ * skip signature checks; signed bytes are checked. `lamportsOf` asks for those accounts' balances after
+ * the simulated transaction (fee included); a closed or missing account reads 0.
  */
 export async function simulateWire(
   connection: web3.Connection,
   wire: Uint8Array,
   signed = false,
-): Promise<{ ok: boolean; error?: unknown; unitsConsumed?: number; logs: string[] }> {
+  lamportsOf: string[] = [],
+): Promise<{ ok: boolean; error?: unknown; unitsConsumed?: number; logs: string[]; lamportsAfter?: number[] }> {
   const response = await fetch(connection.rpcEndpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -255,10 +260,22 @@ export async function simulateWire(
       jsonrpc: "2.0",
       id: 1,
       method: "simulateTransaction",
-      params: [toBase64(wire), { encoding: "base64", sigVerify: signed, replaceRecentBlockhash: !signed, commitment: "confirmed" }],
+      params: [
+        toBase64(wire),
+        {
+          encoding: "base64",
+          sigVerify: signed,
+          replaceRecentBlockhash: !signed,
+          commitment: "confirmed",
+          ...(lamportsOf.length ? { accounts: { addresses: lamportsOf, encoding: "base64" } } : {}),
+        },
+      ],
     }),
   });
-  const body = (await response.json()) as { error?: { message?: string }; result?: { value?: { err?: unknown; logs?: string[] | null; unitsConsumed?: number } } };
+  const body = (await response.json()) as {
+    error?: { message?: string };
+    result?: { value?: { err?: unknown; logs?: string[] | null; unitsConsumed?: number; accounts?: Array<{ lamports?: number } | null> | null } };
+  };
   if (body.error) throw new Error(`simulateTransaction: ${body.error.message ?? "RPC error"}`);
   const value = body.result?.value ?? {};
   const err = value.err ?? null;
@@ -267,6 +284,7 @@ export async function simulateWire(
     ...(err !== null ? { error: err } : {}),
     ...(typeof value.unitsConsumed === "number" ? { unitsConsumed: value.unitsConsumed } : {}),
     logs: (value.logs ?? []).slice(-12),
+    ...(lamportsOf.length && err === null ? { lamportsAfter: lamportsOf.map((_, i) => value.accounts?.[i]?.lamports ?? 0) } : {}),
   };
 }
 

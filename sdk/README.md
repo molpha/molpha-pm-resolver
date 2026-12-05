@@ -25,12 +25,12 @@ markets take 1h, 4h or 1d candles closing 10 minutes to 30 days ahead.
 | Module | Exports |
 | --- | --- |
 | templates | `hlCandleClose`, `recognizeSource`, `checkBinding`, `TEMPLATES` |
-| spec | `templateMarketSpec`, `nextCandleStart`, `candleStartOf`, rule labels |
+| spec | `templateMarketSpec`, `nextCandleStart`, `lastClosedCandleStart`, `candleStartOf`, rule labels |
 | market | `buildCreateMarket` (one unsigned v1 transaction), `createMarketV1Message`, `marketAccounts` |
 | read | `listMarkets`, `readMarket`, `readPosition`, `readResolution`, `parseResolution`, `yesPrice` |
 | trade | `quoteTrade`, `buildTrade`, `buildRedeem` (unsigned v0 transactions) |
 | attestation, resolve | `preflight`, `attestationFrom`, `coalitionKeyFor`, `resolveInstruction`, `buildResolve` |
-| source | `boundSource`, `bindingWarnings`, `previewBoundSource` (the gateway's free dry run) |
+| source | `boundSource`, `bindingWarnings`, `previewSource` / `previewBoundSource` (the gateway's free dry run) |
 | x402 | `planX402Round`, `quoteX402Round`, `payX402Round`, `readX402Pricing`, `keypairMessageSigner` |
 | tx | `signedWire`, `decodeWire`, `allSignaturesValid`, base64 helpers |
 

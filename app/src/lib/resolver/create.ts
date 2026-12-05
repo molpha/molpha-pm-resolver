@@ -66,8 +66,9 @@ export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): Mar
     throw new Error(`That candle closes too soon: pick one closing at least ${MIN_LEAD_SECS / 60} minutes from now.`);
   }
   if (!/^-?\d+(\.\d{1,4})?$/.test(f.threshold.trim())) throw new Error("Threshold: a number with at most 4 decimals.");
-  if (!Number.isInteger(f.minSignatures) || f.minSignatures < 1 || f.minSignatures > 64) {
-    throw new Error("Minimum signatures: 1 to 64.");
+  // The program's floor is 2 (`MIN_SIGNATURES_FLOOR`); devnet sells rounds of 3 or more.
+  if (!Number.isInteger(f.minSignatures) || f.minSignatures < 2 || f.minSignatures > 64) {
+    throw new Error("Minimum signatures: 2 to 64.");
   }
   if (!f.fallback.trim()) throw new Error("Connect a wallet (it becomes the fallback resolver) or enter one under Advanced.");
   let fallback: web3.PublicKey;

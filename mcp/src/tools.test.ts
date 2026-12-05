@@ -156,6 +156,50 @@ describe("create_market with OWNER_KEYPAIR", () => {
   });
 });
 
+describe("preview_market and duplicates", () => {
+  test("compiles the spec, reads the latest closed candle, and prices the create and the round, sending nothing", async () => {
+    const r = await h.call("preview_market", { ...createArgs, liquidityUsdc: "50" });
+    assert.equal(r.ok, true, JSON.stringify(r.value));
+    assert.equal(r.value.rule, "value > 67.16");
+    assert.deepEqual(r.value.currentValue, { ok: true, display: "65.998", candleClosedAt: new Date(NOW * 1000).toISOString() });
+    const asked = h.rec.gateway.find((g) => g.path === "/v1/source/preview")!.body as { source: { request: { body: { req: { startTime: number } } } } };
+    assert.equal(JSON.stringify(asked).includes(String((NOW - 3600) * 1000)), true, "the preview reads the 1h candle that closed at NOW");
+    assert.deepEqual(r.value.duplicates, []);
+    const cost = r.value.cost as Record<string, unknown>;
+    assert.equal(cost.solLamports, "31000000");
+    assert.equal(cost.liquidityUsdc, "50");
+    assert.equal(cost.resolveRoundUsdc, "0.09", "base 0.05 + (3 + 1) * 0.01");
+    assert.equal(cost.wallet, owner.publicKey.toBase58());
+    assert.equal(h.rec.sent.length, 0);
+  });
+
+  test("without a wallet, the SOL cost is left out and says why", async () => {
+    await h.close();
+    h = await harness({});
+    const r = await h.call("preview_market", createArgs);
+    assert.equal(r.ok, true, JSON.stringify(r.value));
+    const cost = r.value.cost as Record<string, unknown>;
+    assert.equal(cost.solLamports, null);
+    assert.match(String(cost.solNote), /owner/);
+    assert.equal(r.value.fallbackResolver, null);
+  });
+
+  test("finds a market on the same candle and rule; create_market refuses it unless allowDuplicate", async () => {
+    const existing = marketFixture(owner.publicKey, { pinned: true, closesInSecs: 7200 });
+    h.markets = [existing.summary];
+    const same = { ...createArgs, closesAt: existing.summary.endTs };
+    const p = await h.call("preview_market", same);
+    assert.deepEqual((p.value.duplicates as Array<{ market: string }>).map((d) => d.market), [existing.summary.market]);
+    const refused = await h.call("create_market", { ...same, dryRun: true });
+    assert.equal(refused.value.code, "duplicate_market");
+    const other = await h.call("preview_market", { ...same, threshold: "70" });
+    assert.deepEqual(other.value.duplicates, [], "another threshold is another market");
+    const allowed = await h.call("create_market", { ...same, dryRun: true, allowDuplicate: true });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed.value));
+    assert.equal(h.rec.sent.length, 0);
+  });
+});
+
 describe("unsigned mode: another wallet signs, send_market_transaction sends", () => {
   test("without OWNER_KEYPAIR a write needs `owner`", async () => {
     await h.close();
@@ -229,6 +273,7 @@ describe("resolve_market", () => {
     const r = await h.call("resolve_market", { market: market.summary.market, attestation: { result: roundFor(market), payment: {} } });
     assert.equal(r.ok, true, JSON.stringify(r.value));
     assert.equal(r.value.side, "no");
+    assert.equal(r.value.valueDisplay, "67.1488", "0x0a3f00 at the template's 4 decimals");
     assert.equal(r.value.signature, "sig-1");
     assert.equal(h.rec.gateway.length, 0, "no preview and no payment when a round is given");
   });

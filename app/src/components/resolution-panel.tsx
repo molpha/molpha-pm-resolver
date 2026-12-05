@@ -8,6 +8,7 @@ import { useResolution } from "@/hooks/use-resolution";
 import type { MarketData } from "@/hooks/use-markets";
 import type { BindingView } from "@/lib/resolver/programs";
 import { RULE_SYMBOL } from "@/lib/resolver/create";
+import { checkPinned } from "@/lib/resolver/sources";
 import { solscanAccountUrl, solscanTxUrl } from "@/lib/constants";
 
 const fmtUtc = (secs: number) => new Date(secs * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
@@ -51,6 +52,7 @@ function formatValue(b: BindingView, bytes: Uint8Array, decimals: number) {
 export function ResolutionPanel({ market }: { market: MarketData }) {
   const b = market.binding;
   const src = useMemo(() => describeSource(b), [b]);
+  const pin = useMemo(() => checkPinned(b), [b]);
   const decimals = src?.decimals ?? 0;
   const { data: event, isLoading } = useResolution(b.address, market.resolved);
   const now = Math.floor(Date.now() / 1000);
@@ -71,7 +73,12 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
     <section className="border border-line p-[20px] space-y-[14px]">
       <div className="flex items-center justify-between gap-[12px] flex-wrap">
         <div className="text-caption">RESOLUTION · MOLPHA</div>
-        {status}
+        <div className="flex items-center gap-[6px]">
+          <span title={pin.pinned ? "The stored source re-derives byte for byte from the Hyperliquid candle template." : pin.issues.join(" ")}>
+            <Badge variant={pin.pinned ? "default" : "no"}>{pin.pinned ? "Pinned source" : "Unvetted source"}</Badge>
+          </span>
+          {status}
+        </div>
       </div>
 
       <p className="text-[13px] text-text leading-[1.6]">
