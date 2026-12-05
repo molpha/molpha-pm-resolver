@@ -6,7 +6,7 @@ import { bytesToHex, defineSource, encodeInt256Decimal, hexToBytes, jsonPriceSou
 import { BN, coalitionKeyFor, evaluateRule, nodeSigners, preflight, type GatewayAttestation } from "@molpha/pm-markets";
 import { fixturePath, ecbSubmit, hlRounds, registryV5 } from "./fixtures.js";
 import { goldenResolve } from "./golden.js";
-import { bindingWarnings, boundSource, nextWindowStart, spendGate, windowClosed } from "./keeper.js";
+import { bindingWarnings, boundSource, nextStep, nextWindowStart, spendGate, windowClosed } from "./keeper.js";
 import {
   BINDING_SOURCE_ID_OFFSET,
   BINDING_STATUS_LIVE,
@@ -212,4 +212,18 @@ test("a closed window stops the keeper before it pays; it wakes at the next wind
   assert.equal(nextWindowStart([b, { observeAfter: 900, observeBefore: 1_020 }, { observeAfter: 800, observeBefore: 0 }], 850), 900);
   assert.equal(nextWindowStart([b], 1_000), null, "a window already open is handled now, not waited for");
   assert.equal(nextWindowStart([{ observeAfter: 2_000, observeBefore: 0 }], 0), null, "dated markets keep the poll interval");
+});
+
+test("after the window closes, a cached round signed inside it is still submitted; only buying stops", () => {
+  const { b: open, rounds, tsSecs } = hlBinding("72.5");
+  const b = { ...open, observeAfter: tsSecs - 30, observeBefore: tsSecs + 30, fallbackAfter: tsSecs + 86_400 };
+  const r = rounds[0]!;
+  const late = tsSecs + 600;
+  assert.deepEqual(nextStep(b, r, late), { kind: "submit", attestation: r });
+  assert.deepEqual(nextStep(b, undefined, tsSecs + 5), { kind: "buy", dropped: undefined });
+  const none = nextStep(b, undefined, late);
+  assert.equal(none.kind, "closed");
+  const tooLate = nextStep({ ...b, observeAfter: tsSecs - 90, observeBefore: tsSecs - 1 }, r, late);
+  assert.equal(tooLate.kind, "closed", "a round signed after the window is dropped, and none is bought");
+  assert.match(tooLate.dropped ?? "", /^ObservedTooLate/);
 });

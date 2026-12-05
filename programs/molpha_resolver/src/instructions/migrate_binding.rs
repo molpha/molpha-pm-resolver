@@ -86,11 +86,14 @@ pub fn migrate_binding(ctx: Context<MigrateBinding>) -> Result<()> {
     {
         let mut data = info.try_borrow_mut_data()?;
         data.copy_within(LEGACY_PREFIX..old_len, LEGACY_PREFIX + OBSERVE_BEFORE_LEN);
-        data[LEGACY_PREFIX..LEGACY_PREFIX + OBSERVE_BEFORE_LEN].copy_from_slice(&0i64.to_le_bytes());
+        data[LEGACY_PREFIX..LEGACY_PREFIX + OBSERVE_BEFORE_LEN]
+            .copy_from_slice(&0i64.to_le_bytes());
     }
     // The result must be a binding this program reads, or the transaction fails as a whole.
     Binding::try_deserialize(&mut &info.try_borrow_data()?[..])?;
-    emit!(BindingMigrated { binding: info.key() });
+    emit!(BindingMigrated {
+        binding: info.key()
+    });
     Ok(())
 }
 

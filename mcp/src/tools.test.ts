@@ -326,6 +326,26 @@ describe("resolve_market", () => {
     assert.equal(h.rec.gateway.length, 0, "no preview and no payment when a round is given");
   });
 
+  test("after a closing window, a round signed inside it still resolves; buying one and a late round are refused", async () => {
+    const fixture = marketFixture(owner.publicKey, { pinned: true, closesInSecs: -600 });
+    const until = fixture.binding.observeAfter + 120;
+    const market = { ...fixture, binding: { ...fixture.binding, observeBefore: until }, summary: { ...fixture.summary, observeBefore: until } };
+    await h.close();
+    h = await harness({ OWNER_KEYPAIR }, { now: until + 600 });
+    h.market = market;
+    const buy = await h.call("resolve_market", { market: market.summary.market });
+    assert.equal(buy.ok, false);
+    assert.equal(buy.value.code, "window_closed");
+    const late = await h.call("resolve_market", { market: market.summary.market, attestation: roundFor(market, { timestamp: (until + 1) * 1000 }) });
+    assert.equal(late.ok, false);
+    assert.equal(late.value.code, "round_not_usable");
+    assert.match(String(late.value.message), /ObservedTooLate/);
+    const inWindow = await h.call("resolve_market", { market: market.summary.market, attestation: roundFor(market) });
+    assert.equal(inWindow.ok, true, JSON.stringify(inWindow.value));
+    assert.equal(inWindow.value.side, "no");
+    assert.equal(h.rec.gateway.length, 0, "nothing previewed or paid");
+  });
+
   test("names the registry under MOLPHA_PROGRAM_ID, not the package default", async () => {
     const market = marketFixture(owner.publicKey, { pinned: true, closesInSecs: -600 });
     const custom = web3.Keypair.generate().publicKey;

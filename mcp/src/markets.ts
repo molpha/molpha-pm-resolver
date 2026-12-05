@@ -143,7 +143,7 @@ export function notResolvable(m: LoadedMarket, nowSecs: number): string | null {
   }
   if (windowClosed(m, nowSecs)) {
     const fb = m.summary.fallbackResolver ? `the fallback resolver ${m.summary.fallbackResolver} may settle it from ${iso(m.summary.fallbackAfter)}` : "no fallback resolver is set";
-    return `its closing window ended at ${iso(m.summary.observeBefore)} (observe_before) with no round submitted; only ${fb}`;
+    return `its closing window ended at ${iso(m.summary.observeBefore)} (observe_before) with no round submitted, so no new round can settle it (one signed by then still can, passed as attestation); otherwise only ${fb}`;
   }
   return null;
 }
