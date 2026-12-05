@@ -7,12 +7,10 @@ import { encodeInt256Decimal } from "@molpha/sdk";
 import { createSolanaRpc, getBase64Decoder } from "@solana/kit";
 import { pmAmmProgram, createMarketV1Message, depositLiquidityInstruction, resolverProgram, type MarketSpec } from "./market";
 import { RESOLVER_PROGRAM_ID, type RuleOp } from "./programs";
-import { HL_INTERVAL_MS, hlCandleClose, type HlInterval } from "./sources";
+import { hlCandleClose } from "./sources";
+import { HL_INTERVAL_MS, MIN_LEAD_SECS, checkCandle, checkThreshold, type HlInterval } from "./template";
 
-/** Margin over pm-AMM's `end_ts > now + 300` for the time between building and landing. */
-export const MIN_LEAD_SECS = 600;
-/** 1m and 15m candles expire from Hyperliquid's API within days; markets use 1h or longer. */
-export const MARKET_INTERVALS = ["1h", "4h", "1d"] as const satisfies readonly HlInterval[];
+export { MARKET_INTERVALS, MIN_LEAD_SECS } from "./template";
 
 export const RULE_LABEL: Record<RuleOp, string> = {
   gt: "above",
@@ -59,13 +57,8 @@ export function randomMarketId(): bigint {
 
 /** Validate the form and turn it into a spec; throws a user-facing message. */
 export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): MarketSpec {
-  const len = HL_INTERVAL_MS[f.interval];
-  if (f.candleStartMs % len !== 0) throw new Error(`The candle must start on the ${f.interval} grid.`);
-  const endTs = (f.candleStartMs + len) / 1000;
-  if (endTs < nowSecs + MIN_LEAD_SECS) {
-    throw new Error(`That candle closes too soon: pick one closing at least ${MIN_LEAD_SECS / 60} minutes from now.`);
-  }
-  if (!/^-?\d+(\.\d{1,4})?$/.test(f.threshold.trim())) throw new Error("Threshold: a number with at most 4 decimals.");
+  const endTs = checkCandle(f.interval, f.candleStartMs, nowSecs);
+  checkThreshold(f.threshold);
   // The program's floor is 2 (`MIN_SIGNATURES_FLOOR`); devnet sells rounds of 3 or more.
   if (!Number.isInteger(f.minSignatures) || f.minSignatures < 2 || f.minSignatures > 64) {
     throw new Error("Minimum signatures: 2 to 64.");
