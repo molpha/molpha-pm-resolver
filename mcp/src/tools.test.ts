@@ -193,7 +193,8 @@ describe("templates beyond candles", () => {
     const fund = await h.call("preview_market", { template: "hl.funding@1", coin: "btc", hour: "2026-12-04T18", op: "lt", threshold: "0" });
     assert.equal(fund.ok, true, JSON.stringify(fund.value));
     assert.deepEqual(fund.value.templateParams, { coin: "BTC", hour: "2026-12-04T18" });
-    assert.equal(fund.value.closesAt, "2026-12-04T19:00:00.000Z");
+    // The payment stamped 18:00 (for 17:00-18:00): trading stops when it is made.
+    assert.equal(fund.value.closesAt, "2026-12-04T18:00:00.000Z");
     assert.equal(h.rec.sent.length, 0);
   });
 });

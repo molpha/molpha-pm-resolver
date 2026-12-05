@@ -38,14 +38,14 @@ export function Field({ label, tag, children }: { label: string; tag?: boolean; 
   );
 }
 
-/** A select over the time choices that can still open; says so when none can. */
-export function TimeSelect({ choice, onChange, label }: { choice: { options: string[]; value: string }; onChange: (v: string) => void; label: (v: string) => string }) {
+/** A select over the time choices that can still open (and a kept choice that no longer can); says so when none can. */
+export function TimeSelect({ choice, onChange, label }: { choice: { options: string[]; value: string; closed: string | null }; onChange: (v: string) => void; label: (v: string) => string }) {
   if (!choice.options.length) return <p className="text-[12px] text-no font-mono">No scheduled data point can open a market now.</p>;
   return (
     <select className={inputCls} value={choice.value} onChange={(e) => onChange(e.target.value)}>
       {choice.options.map((v) => (
         <option key={v} value={v} className="bg-bg">
-          {label(v)}
+          {v === choice.closed ? `${label(v)} · can no longer open` : label(v)}
         </option>
       ))}
     </select>

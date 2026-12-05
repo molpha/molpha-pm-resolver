@@ -94,7 +94,7 @@ test("every template's create encodes its whole preimage (past Anchor's 1000-byt
   const now = 1_796_400_000; // 2026-12-04 16:00 UTC
   const params = [
     { template: "hl.funding@1", coin: "BTC", hour: "2026-12-05T00" },
-    { template: "bls.value@1", series: "unemployment", month: "2026-12" },
+    { template: "bls.value@1", series: "cpi", month: "2026-12" },
     { template: "bls.cpiYoy@1", month: "2026-11" },
     { template: "fed.target@1", meeting: "2026-12-09", bound: "upper" },
     { template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07" },

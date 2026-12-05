@@ -25,7 +25,7 @@ const golden = JSON.parse(readFileSync(new URL("../../fixtures/catalog_golden.js
 const utc = (y: number, mo: number, d: number, h = 0, mi = 0) => Date.UTC(y, mo - 1, d, h, mi) / 1000;
 
 test("each template builds the Molpha Data catalog's bytes for the same data point", () => {
-  assert.ok(golden.cases.length >= 10);
+  assert.ok(golden.cases.length >= 9);
   const seen = new Set<string>();
   for (const c of golden.cases) {
     const src = buildSource(c.params);
@@ -67,8 +67,8 @@ test("times come from the calendars, in New York time, both sides of daylight sa
   const t = (raw: Record<string, unknown>) => dataPointTimes(normalizeParams(raw));
   // CPI for Nov 2026 comes out 2026-12-10 08:30 EST (13:30 UTC): trading stops 10 minutes before.
   assert.deepEqual(t({ template: "bls.cpiYoy@1", month: "2026-11" }), { closesAt: utc(2026, 12, 10, 13, 20), readyAt: utc(2026, 12, 10, 13, 35), fallbackDelaySecs: 3 * 86_400 });
-  // Unemployment for May 2027: 2027-06-04 08:30 EDT (12:30 UTC).
-  assert.equal(t({ template: "bls.value@1", series: "unemployment", month: "2027-05" }).closesAt, utc(2027, 6, 4, 12, 20));
+  // CPI for May 2027: 2027-06-10 08:30 EDT (12:30 UTC).
+  assert.equal(t({ template: "bls.value@1", series: "cpi", month: "2027-05" }).closesAt, utc(2027, 6, 10, 12, 20));
   // FOMC 2026-12-09: statement 14:00 EST; the range is in effect 12-10 and the NY Fed publishes it 12-11 ~09:00.
   assert.deepEqual(t({ template: "fed.target@1", meeting: "2026-12-09", bound: "upper" }), { closesAt: utc(2026, 12, 9, 18, 50), readyAt: utc(2026, 12, 11, 14, 30), fallbackDelaySecs: 3 * 86_400 });
   assert.equal(t({ template: "fed.target@1", meeting: "2027-06-09", bound: "lower" }).closesAt, utc(2027, 6, 9, 17, 50));
@@ -76,8 +76,8 @@ test("times come from the calendars, in New York time, both sides of daylight sa
   assert.deepEqual(t({ template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07" }), { closesAt: utc(2026, 12, 7, 19), readyAt: utc(2026, 12, 8, 22), fallbackDelaySecs: 3 * 86_400 });
   // SOFR for Friday 2026-12-11 is published Monday 12-14.
   assert.equal(t({ template: "rates.overnight@1", rate: "sofr", date: "2026-12-11" }).closesAt, utc(2026, 12, 14, 12, 30));
-  // Funding settles at the end of its hour.
-  assert.deepEqual(t({ template: "hl.funding@1", coin: "BTC", hour: "2026-12-10T23" }), { closesAt: utc(2026, 12, 11), readyAt: utc(2026, 12, 11) + 120, fallbackDelaySecs: 86_400 });
+  // Funding for 2026-12-10T23 is the payment stamped 23:00 (for 22:00-23:00): trading stops then.
+  assert.deepEqual(t({ template: "hl.funding@1", coin: "BTC", hour: "2026-12-10T23" }), { closesAt: utc(2026, 12, 10, 23), readyAt: utc(2026, 12, 10, 23) + 120, fallbackDelaySecs: 86_400 });
   assert.equal(etToUnix("2026-03-08", 12), utc(2026, 3, 8, 16), "DST starts the second Sunday of March");
   assert.equal(etToUnix("2026-11-01", 12), utc(2026, 11, 1, 17), "and ends the first Sunday of November");
 });
@@ -89,13 +89,14 @@ test("parameters a market cannot use are refused with a reason", () => {
     [{ template: "rates.overnight@1", rate: "sofr", date: "2026-02-30" }, /not a real date/],
     [{ template: "fed.target@1", meeting: "2026-12-10", bound: "upper" }, /not the last day of a scheduled FOMC meeting/],
     [{ template: "bls.value@1", series: "cpi", month: "2027-12" }, /no scheduled release for 2027-12/],
-    [{ template: "bls.value@1", series: "payrolls", month: "2026-11" }, /series must be one of cpi, unemployment/],
+    [{ template: "bls.value@1", series: "payrolls", month: "2026-11" }, /series must be one of cpi/],
+    [{ template: "bls.value@1", series: "unemployment", month: "2026-11" }, /series must be one of cpi/],
     [{ template: "hl.funding@1", coin: "BTC", hour: "2026-12-10T24" }, /not a UTC hour/],
     [{ template: "hl.funding@1", coin: "@107", hour: "2026-12-10T01" }, /not a Hyperliquid perp/],
     [{ template: "oracle.anything@1" }, /template must be one of/],
   ];
   for (const [raw, re] of bad) assert.throws(() => normalizeParams(raw), re, JSON.stringify(raw));
-  assert.equal((normalizeParams({ template: "bls.value@1", series: "Unemployment", month: "2026-12" }) as { series: string }).series, "unemployment");
+  assert.equal((normalizeParams({ template: "bls.value@1", series: "CPI", month: "2026-12" }) as { series: string }).series, "cpi");
   assert.throws(() => checkThreshold("bls.cpiYoy@1", "2.85"), /at most 1 decimals/);
   assert.equal(checkThreshold("hl.funding@1", " 0.0000125 "), "0.0000125");
   const now = utc(2026, 12, 5, 12);
@@ -107,12 +108,12 @@ test("latestPublished names the newest data point out at a time", () => {
   const now = utc(2026, 12, 5, 12); // Saturday
   const latest = (raw: Record<string, unknown>) => latestPublished(normalizeParams(raw), now);
   assert.equal((latest({ template: "bls.cpiYoy@1", month: "2027-01" }) as { month: string }).month, "2026-10");
-  assert.equal((latest({ template: "bls.value@1", series: "unemployment", month: "2027-01" }) as { month: string }).month, "2026-11");
+  assert.equal((latest({ template: "bls.value@1", series: "cpi", month: "2027-01" }) as { month: string }).month, "2026-10");
   assert.equal((latest({ template: "fed.target@1", meeting: "2026-12-09", bound: "upper" }) as { meeting: string }).meeting, "2026-10-28");
   // Friday's curve is out Monday; Thursday's was out Friday.
   assert.equal((latest({ template: "treasury.yield@1", tenor: "2Y", date: "2026-12-07" }) as { date: string }).date, "2026-12-03");
   assert.equal((latest({ template: "rates.overnight@1", rate: "sofr", date: "2026-12-07" }) as { date: string }).date, "2026-12-03");
-  assert.equal((latest({ template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }) as { hour: string }).hour, "2026-12-05T10", "the 11:00 hour is ready at 12:02");
+  assert.equal((latest({ template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }) as { hour: string }).hour, "2026-12-05T11", "the 12:00 payment reads from 12:02");
 });
 
 test("a spec on any template closes, settles and falls back by the template's times", () => {

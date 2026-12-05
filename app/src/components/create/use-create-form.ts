@@ -26,7 +26,6 @@ import {
 } from "@/lib/resolver/create";
 import {
   CPI_RELEASES,
-  EMPLOYMENT_RELEASES,
   FOMC_MEETINGS,
   HL_CANDLE_CLOSE,
   HL_FUNDING,
@@ -43,6 +42,7 @@ import {
 import { bindingFieldsFromSource, marketAccounts } from "@/lib/resolver/market";
 import { RESOLVER_PROGRAM_ID, type RuleOp } from "@/lib/resolver/programs";
 import { v1Signer } from "@/lib/resolver/v1-signer";
+import { chooseTime, type TimeChoice } from "@/lib/resolver/catalog-ui";
 import type { MarketDraft } from "@/lib/resolver/compose";
 
 /** Stands in for a missing fallback resolver in the preview only (the system program id). */
@@ -93,10 +93,7 @@ function useHlFunding(enabled: boolean) {
   });
 }
 
-export interface Choice {
-  options: string[];
-  value: string;
-}
+export type Choice = TimeChoice;
 
 export function useCreateForm() {
   const router = useRouter();
@@ -183,18 +180,14 @@ export function useCreateForm() {
     if (mid && !threshold) setThresholdState(Number(mid).toFixed(2));
   }, [mid, threshold]);
 
-  // Time fields offer what can still open now; a drafted value further out stays selectable.
+  // Time fields offer what can still open now, and keep an explicit choice that no longer can (see chooseTime).
   const nowMs = Date.now();
   const nowSecs = Math.floor(nowMs / 1000);
-  const choose = (k: "hour" | "month" | "meeting" | "date", candidates: readonly string[]): Choice => {
-    const ok = candidates.filter((v) => canOpen({ ...fields, template, [k]: v }, nowSecs));
-    const cur = fields[k];
-    if (cur && !ok.includes(cur) && canOpen({ ...fields, template }, nowSecs)) ok.push(cur);
-    return { options: ok, value: ok.includes(cur) ? cur : (ok[0] ?? "") };
-  };
+  const choose = (k: "hour" | "month" | "meeting" | "date", candidates: readonly string[]): Choice =>
+    chooseTime(candidates, fields[k], (v) => canOpen({ ...fields, template, [k]: v }, nowSecs));
   const choices = {
     hours: choose("hour", upcomingHours(nowMs, 48)),
-    months: choose("month", Object.keys(fields.series === "unemployment" && template !== "bls.cpiYoy@1" ? EMPLOYMENT_RELEASES : CPI_RELEASES)),
+    months: choose("month", Object.keys(CPI_RELEASES)),
     meetings: choose("meeting", FOMC_MEETINGS),
     // From a few days back: an overnight rate for Friday is published, and can be traded until, Monday.
     dates: choose("date", upcomingWeekdays(nowMs - 4 * 86_400_000, 18)),

@@ -5,7 +5,7 @@ import { registerTools } from "./tools.js";
 export const SERVER_NAME = "molpha-resolver";
 export const SERVER_VERSION = "0.1.0";
 
-export const INSTRUCTIONS = `Prediction markets settled by Molpha: pm-AMM YES/NO markets on Solana whose outcome is one published data point (a Hyperliquid candle close or funding rate, a BLS CPI or unemployment figure, the Fed funds target after an FOMC meeting, a Treasury yield, SOFR or EFFR), signed by a quorum of Molpha nodes.
+export const INSTRUCTIONS = `Prediction markets settled by Molpha: pm-AMM YES/NO markets on Solana whose outcome is one published data point (a Hyperliquid candle close or funding rate, a BLS CPI figure, the Fed funds target after an FOMC meeting, a Treasury yield, SOFR or EFFR), signed by a quorum of Molpha nodes.
 
 - Start with list_market_templates (rules, deployment, this server's signer and caps), then list_markets.
 - To create a market for someone: preview_market first (exact spec, the series' latest published value, duplicates, cost), show it, ask about anything ambiguous instead of guessing, and call create_market only after they confirm.

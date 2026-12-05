@@ -20,7 +20,8 @@ import { fmtUtc, type CreateFormState } from "./use-create-form";
 
 const COINS = ["SOL", "BTC", "ETH"];
 const OPS: RuleOp[] = ["gt", "gte", "lt", "lte"];
-const SERIES_LABEL: Record<BlsSeries, string> = { cpi: "CPI-U index", unemployment: "Unemployment rate" };
+const SERIES_LABEL: Record<BlsSeries, string> = { cpi: "CPI-U index" };
+const SERIES = Object.keys(BLS_SERIES) as BlsSeries[];
 
 function Step({ n, title, tag, children }: { n: number; title: string; tag?: boolean; children: React.ReactNode }) {
   return (
@@ -77,7 +78,7 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
         <p className="text-[12px] text-text-dim leading-[1.5]">{f.info.description}</p>
       </Step>
 
-      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which hour" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
+      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which payment" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
         {(isCandle || t === HL_FUNDING) && (
           <Field label="ASSET" tag={tag("coin")}>
             <div className="flex gap-[6px] flex-wrap">
@@ -111,20 +112,20 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
         )}
 
         {t === HL_FUNDING && (
-          <Field label="FUNDING HOUR (UTC)" tag={tag("hour")}>
+          <Field label="FUNDING PAYMENT (UTC)" tag={tag("hour")}>
             <TimeSelect
               choice={f.choices.hours}
               onChange={(v) => f.set({ hour: v })}
-              label={(h) => `${h.replace("T", " ")}:00 → ${String((+h.slice(11) + 1) % 24).padStart(2, "0")}:00 UTC`}
+              label={(h) => `paid ${h.replace("T", " ")}:00 UTC · for ${String((+h.slice(11) + 23) % 24).padStart(2, "0")}:00 → ${h.slice(11)}:00`}
             />
-            <p className="text-[10px] text-muted font-mono mt-[4px]">Trading closes when the hour ends.</p>
+            <p className="text-[10px] text-muted font-mono mt-[4px]">Hyperliquid pays funding at the top of each hour for the hour before. Trading closes when the payment is made.</p>
           </Field>
         )}
 
-        {t === "bls.value@1" && (
+        {t === "bls.value@1" && SERIES.length > 1 && (
           <Field label="SERIES" tag={tag("series")}>
             <div className="flex gap-[6px] flex-wrap">
-              {(Object.keys(BLS_SERIES) as BlsSeries[]).map((x) => (
+              {SERIES.map((x) => (
                 <button key={x} className={seg(f.fields.series === x)} onClick={() => { f.set({ series: x }); f.setThreshold(""); }}>
                   {SERIES_LABEL[x]}
                 </button>
@@ -209,7 +210,7 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
           {f.mid
             ? `${f.fields.coin} now: ${Number(f.mid).toFixed(4)} (Hyperliquid mid). `
             : t === HL_FUNDING && f.funding?.[f.fields.coin]
-              ? `${f.fields.coin} funding now: ${f.funding[f.fields.coin]} per hour (Hyperliquid, this hour so far). `
+              ? `${f.fields.coin} funding now: ${f.funding[f.fields.coin]} per hour (Hyperliquid, the next payment so far). `
               : ""}
           In {f.info.value.unit}, at most {f.info.value.decimals} decimal{f.info.value.decimals === 1 ? "" : "s"}.
         </p>
