@@ -118,7 +118,7 @@ test("every template: the create form's spec fits one v1 transaction and the leg
   const cases: [Record<string, unknown>, string][] = [
     [{ template: "hl.candle.close@1", coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17) }, "63.5"],
     [{ template: "hl.funding@1", coin: "BTC", hour: "2026-12-06T00" }, "0.0000125"],
-    [{ template: "bls.value@1", series: "unemployment", month: "2026-12" }, "4.5"],
+    [{ template: "bls.value@1", series: "cpi", month: "2026-12" }, "330"],
     [{ template: "bls.cpiYoy@1", month: "2026-11" }, "3.1"],
     [{ template: "fed.target@1", meeting: "2026-12-09", bound: "upper" }, "3.75"],
     [{ template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07" }, "4.25"],

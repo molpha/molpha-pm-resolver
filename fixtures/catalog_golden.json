@@ -50,22 +50,6 @@
    "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.status\"},{\"str\":\"REQUEST_SUCCEEDED\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.series\"},{\"str\":\"CUUR0000SA0\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.year\"},{\"str\":\"2026\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"series\":{\"path\":\"$.Results.series[0].seriesID\"},\"status\":{\"path\":\"$.status\"},\"value\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].value\"},\"year\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].year\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0?startyear=2026&endyear=2026\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
   },
   {
-   "catalog": "macro.bls@1",
-   "catalogParams": {
-    "access": "keyless",
-    "period": "M10",
-    "series": "LNS14000000",
-    "year": "2026"
-   },
-   "params": {
-    "template": "bls.value@1",
-    "series": "unemployment",
-    "month": "2026-10"
-   },
-   "sourceId": "3e0d5ccff728ec268fa911427060650c1b2f93cc4cf8ddb80f0110006a21fac0",
-   "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.status\"},{\"str\":\"REQUEST_SUCCEEDED\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.series\"},{\"str\":\"LNS14000000\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.year\"},{\"str\":\"2026\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"series\":{\"path\":\"$.Results.series[0].seriesID\"},\"status\":{\"path\":\"$.status\"},\"value\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].value\"},\"year\":{\"path\":\"$.Results.series[0].data[?(@.period=='M10')].year\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://api.bls.gov/publicAPI/v2/timeseries/data/LNS14000000?startyear=2026&endyear=2026\"}}},\"output\":{\"decimals\":\"6\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.value\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
-  },
-  {
    "catalog": "rates.fomcTarget@1",
    "catalogParams": {
     "bound": "upper",

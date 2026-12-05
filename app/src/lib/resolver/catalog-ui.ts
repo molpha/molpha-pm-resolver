@@ -7,7 +7,6 @@ import {
   BLS_CPI_YOY,
   BLS_VALUE,
   CPI_RELEASES,
-  EMPLOYMENT_RELEASES,
   FED_TARGET,
   FOMC_MEETINGS,
   HL_CANDLE_CLOSE,
@@ -28,7 +27,7 @@ export const TEMPLATE_LABEL: Record<TemplateId, string> = {
   "hl.candle.close@1": "Candle close price",
   "hl.funding@1": "Funding rate",
   "bls.cpiYoy@1": "CPI inflation, YoY",
-  "bls.value@1": "CPI index / unemployment",
+  "bls.value@1": "CPI index level",
   "fed.target@1": "Fed funds target",
   "treasury.yield@1": "Treasury yield",
   "rates.overnight@1": "SOFR / EFFR",
@@ -43,9 +42,9 @@ export const FAMILY_LABEL: Record<TemplateInfo["family"], string> = {
 /** One line on what the template takes and how far ahead it can close. */
 export const TEMPLATE_LIMITS: Record<TemplateId, string> = {
   "hl.candle.close@1": "SOL, BTC or ETH · 1h, 4h or 1d candle · closes within 30 days",
-  "hl.funding@1": "SOL, BTC or ETH · one UTC hour, as a fraction per hour · within 30 days",
+  "hl.funding@1": "SOL, BTC or ETH · one hourly payment, as a fraction per hour · within 30 days",
   "bls.cpiYoy@1": "Headline %, 1 decimal · closes 10 min before the 08:30 ET release",
-  "bls.value@1": "CPI-U index level or unemployment rate · one month as first published",
+  "bls.value@1": "CPI-U index level, not seasonally adjusted (never revised) · one month",
   "fed.target@1": "Upper or lower bound after a scheduled FOMC meeting",
   "treasury.yield@1": "1M to 30Y par yield (H.15) for one business day",
   "rates.overnight@1": "One business day, published the next morning",
@@ -98,7 +97,7 @@ export function nextDataPoint(id: TemplateId, nowSecs: number): TemplateParams |
     case BLS_CPI_YOY:
       return firstOf(Object.keys(CPI_RELEASES).map((month) => ({ template: id, month })), nowSecs);
     case BLS_VALUE:
-      return firstOf(Object.keys(EMPLOYMENT_RELEASES).map((month) => ({ template: id, series: "unemployment", month })), nowSecs);
+      return firstOf(Object.keys(CPI_RELEASES).map((month) => ({ template: id, series: "cpi", month })), nowSecs);
     case FED_TARGET:
       return firstOf(FOMC_MEETINGS.map((meeting) => ({ template: id, meeting, bound: "upper" })), nowSecs);
     case TREASURY_YIELD:
@@ -125,11 +124,11 @@ export function nextLabel(p: TemplateParams | null): string {
     case HL_CANDLE_CLOSE:
       return `Next: SOL 1h candle closing ${at} UTC`;
     case HL_FUNDING:
-      return `Next: the ${p.hour.slice(11)}:00 UTC funding hour`;
+      return `Next: the payment at ${p.hour.slice(11)}:00 UTC`;
     case BLS_CPI_YOY:
       return `Next: ${monthName(p.month)} CPI, out ${shortDay(CPI_RELEASES[p.month]!)}`;
     case BLS_VALUE:
-      return `Next jobs report: ${monthName(p.month)}, out ${shortDay(EMPLOYMENT_RELEASES[p.month]!)}`;
+      return `Next: ${monthName(p.month)} index, out ${shortDay(CPI_RELEASES[p.month]!)}`;
     case FED_TARGET:
       return `Next: the ${shortDay(p.meeting)} FOMC meeting`;
     case TREASURY_YIELD:
@@ -170,11 +169,11 @@ export function exampleMarket(id: TemplateId, nowSecs: number, live: LiveHints =
       return ex(`Will SOL's 1h candle close higher than now at ${at} UTC?`, "gt", "");
     }
     case HL_FUNDING:
-      return ex(`Will BTC funding be negative for the ${p.hour.slice(11)}:00 UTC hour?`, "lt", "0");
+      return ex(`Will BTC's funding paid at ${p.hour.slice(11)}:00 UTC be negative?`, "lt", "0");
     case BLS_CPI_YOY:
       return ex(`Will ${monthName(p.month)} CPI inflation be at least 3.0%?`, "gte", "3.0");
     case BLS_VALUE:
-      return ex(`Will the ${monthName(p.month)} unemployment rate be above 4.5%?`, "gt", "4.5");
+      return ex(`Will the ${monthName(p.month)} CPI-U index be above 330?`, "gt", "330");
     case FED_TARGET:
       return ex(`Will the Fed's upper bound be below 3.75% after the ${shortDay(p.meeting)} meeting?`, "lt", "3.75");
     case TREASURY_YIELD:
@@ -195,10 +194,9 @@ export function quickReplies(id: TemplateId | null, nowSecs: number): { label: s
   switch (id) {
     case BLS_CPI_YOY:
     case BLS_VALUE: {
-      const cal = id === BLS_CPI_YOY ? CPI_RELEASES : EMPLOYMENT_RELEASES;
-      return take(Object.keys(cal).map((month) => ({ template: id, series: "unemployment", month }))).map((p) => {
+      return take(Object.keys(CPI_RELEASES).map((month) => ({ template: id, series: "cpi", month }))).map((p) => {
         const m = (p as { month: string }).month;
-        return { label: `${monthName(m)} · out ${shortDay(cal[m]!)}`, reply: `The ${monthName(m)} data` };
+        return { label: `${monthName(m)} · out ${shortDay(CPI_RELEASES[m]!)}`, reply: `The ${monthName(m)} data` };
       });
     }
     case FED_TARGET:
@@ -215,4 +213,24 @@ export function quickReplies(id: TemplateId | null, nowSecs: number): { label: s
     default:
       return [];
   }
+}
+
+/** A time field's options, the value used, and that value when it can no longer open a market. */
+export interface TimeChoice {
+  options: string[];
+  value: string;
+  closed: string | null;
+}
+
+/**
+ * The options for a time field are the candidates that can still open a market. An explicit choice
+ * (the creator's or the agent's) is kept even outside them, further out or no longer openable, so a
+ * re-render never swaps the data point unasked; `closed` then names it and the form's checks block
+ * create. Only an empty field takes the first openable candidate.
+ */
+export function chooseTime(candidates: readonly string[], cur: string, opens: (v: string) => boolean): TimeChoice {
+  const ok = candidates.filter(opens);
+  if (!cur) return { options: ok, value: ok[0] ?? "", closed: null };
+  const options = ok.includes(cur) ? ok : [...ok, cur].sort();
+  return { options, value: cur, closed: opens(cur) ? null : cur };
 }

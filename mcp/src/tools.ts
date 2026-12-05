@@ -15,7 +15,6 @@ import {
   checkBinding,
   CPI_RELEASES,
   describeParams,
-  EMPLOYMENT_RELEASES,
   FOMC_MEETINGS,
   HL_CANDLE_CLOSE,
   HL_INTERVAL_MS,
@@ -264,7 +263,6 @@ const templatesOutput = z.object({
     fallbackDelaySecs: z.number().int().describe("fallback_after is at least observe_after + this (3 days for BLS and rates templates)."),
     calendars: z.object({
       cpiReleases: z.record(z.string()).describe("BLS CPI release date (08:30 ET) by reference month."),
-      employmentReleases: z.record(z.string()).describe("BLS Employment Situation release date (08:30 ET) by reference month."),
       fomcMeetings: z.array(z.string()).describe("Last day of each scheduled FOMC meeting (statement 14:00 ET)."),
     }),
   }),
@@ -289,7 +287,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
     {
       title: "List prediction-market templates",
       description:
-        "The templates create_market builds markets from (Hyperliquid candle closes and funding rates; BLS CPI, CPI inflation and unemployment; the Fed funds target after an FOMC meeting; Treasury yields; SOFR and EFFR), the release calendars they use, the limits a new market must meet, this server's deployment, signer and caps. Each template's source names one exact data point, so the outcome cannot depend on when the market is resolved, and trading stops before that value can be known. Read only.",
+        "The templates create_market builds markets from (Hyperliquid candle closes and funding rates; the BLS CPI-U index and CPI inflation; the Fed funds target after an FOMC meeting; Treasury yields; SOFR and EFFR), the release calendars they use, the limits a new market must meet, this server's deployment, signer and caps. Each template's source names one exact data point, so the outcome cannot depend on when the market is resolved, and trading stops before that value can be known. Read only.",
       inputSchema: {},
       outputSchema: templatesOutput,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -307,7 +305,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
           initialYesPct: { min: 1, max: 99, default: 50 },
           settleDelaySecs: MIN_SETTLE_SECS,
           fallbackDelaySecs: MIN_FALLBACK_DELAY_SECS,
-          calendars: { cpiReleases: { ...CPI_RELEASES }, employmentReleases: { ...EMPLOYMENT_RELEASES }, fomcMeetings: [...FOMC_MEETINGS] },
+          calendars: { cpiReleases: { ...CPI_RELEASES }, fomcMeetings: [...FOMC_MEETINGS] },
         },
         deployment: deployment(ctx),
         signer: ctx.signer?.publicKey.toBase58() ?? null,
@@ -478,8 +476,8 @@ export const createInputs = {
     .union([z.number().int(), z.string()])
     .optional()
     .describe("hl.candle.close@1: when the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
-  hour: z.string().optional().describe("hl.funding@1: the UTC hour whose settled funding rate decides, YYYY-MM-DDTHH (e.g. 2026-12-10T00)."),
-  series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level) or unemployment (rate, percent)."),
+  hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00."),
+  series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level), the only series."),
   month: z.string().optional().describe("bls.value@1, bls.cpiYoy@1: the reference month, YYYY-MM (one with a scheduled release, see calendars)."),
   meeting: z.string().optional().describe("fed.target@1: last day of a scheduled FOMC meeting, YYYY-MM-DD (see calendars)."),
   bound: z.enum(["upper", "lower"]).optional().describe("fed.target@1: upper or lower bound of the target range."),
@@ -595,7 +593,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
     {
       title: "Create a prediction market from a template",
       description:
-        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or funding hour, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the hour ends, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
+        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or hourly funding payment, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the funding is paid, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Collateral to deposit as liquidity in the same transaction, e.g. "50". Default none.'),

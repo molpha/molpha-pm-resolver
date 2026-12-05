@@ -6,7 +6,7 @@
  * a test there fails when the copies differ.
  *
  * Every template reads one fixed data point, and each has a time by which trading must stop
- * (`closesAt`): the candle's close, the end of the funding hour, the scheduled release of a statistic,
+ * (`closesAt`): the candle's close, the funding settlement, the scheduled release of a statistic,
  * the FOMC statement. Nothing in a source says when its value becomes public, so the scheduled
  * releases are calendars here. A release that is delayed only makes trading stop earlier than needed;
  * releases do not come early.
@@ -60,7 +60,7 @@ export function etToUnix(date: string, hh: number, mm = 0): number {
 
 /**
  * BLS release dates by reference month, all at 08:30 ET. From bls.gov/schedule/news_release/cpi.htm
- * and empsit.htm, and bls.gov/schedule/2026/home.htm for January to September 2026, read 2026-12-05.
+ * and bls.gov/schedule/2026/home.htm for January to September 2026, read 2026-12-05.
  * December 2027 is not scheduled yet.
  */
 export const CPI_RELEASES: Readonly<Record<string, string>> = {
@@ -70,15 +70,6 @@ export const CPI_RELEASES: Readonly<Record<string, string>> = {
   "2027-01": "2027-02-11", "2027-02": "2027-03-10", "2027-03": "2027-04-13", "2027-04": "2027-05-12",
   "2027-05": "2027-06-10", "2027-06": "2027-07-14", "2027-07": "2027-08-11", "2027-08": "2027-09-14",
   "2027-09": "2027-10-14", "2027-10": "2027-11-10", "2027-11": "2027-12-10",
-};
-
-export const EMPLOYMENT_RELEASES: Readonly<Record<string, string>> = {
-  "2026-01": "2026-02-11", "2026-02": "2026-03-06", "2026-03": "2026-04-03", "2026-04": "2026-05-08",
-  "2026-05": "2026-06-05", "2026-06": "2026-07-02", "2026-07": "2026-08-07", "2026-08": "2026-09-04",
-  "2026-09": "2026-10-02", "2026-10": "2026-11-06", "2026-11": "2026-12-04", "2026-12": "2027-01-08",
-  "2027-01": "2027-02-05", "2027-02": "2027-03-05", "2027-03": "2027-04-02", "2027-04": "2027-05-07",
-  "2027-05": "2027-06-04", "2027-06": "2027-07-02", "2027-07": "2027-08-06", "2027-08": "2027-09-03",
-  "2027-09": "2027-10-08", "2027-10": "2027-11-05", "2027-11": "2027-12-03",
 };
 
 /**
@@ -108,8 +99,8 @@ export const HL_COIN = /^[A-Za-z0-9]{1,20}$/;
 export const BLS_SERIES = {
   /** CPI-U, U.S. city average, all items, not seasonally adjusted (1982-84=100). Never revised. */
   cpi: "CUUR0000SA0",
-  /** Unemployment rate, seasonally adjusted, percent. Revised each January for five years. */
-  unemployment: "LNS14000000",
+  // The unemployment rate (LNS14000000) is left out: it is seasonally adjusted and revised each January
+  // for five years, and the keyless API only serves the latest vintage, so its value is not pinned.
 } as const;
 export type BlsSeries = keyof typeof BLS_SERIES;
 
@@ -170,11 +161,11 @@ export const TEMPLATES: readonly TemplateInfo[] = [
     family: "crypto",
     title: "Hyperliquid funding rate",
     description:
-      "The funding rate one Hyperliquid perp settled for one UTC hour, as a fraction per hour (positive: longs pay shorts). The market closes when the hour ends.",
+      "The funding rate one Hyperliquid perp settles at the top of one UTC hour, for the hour before it, as a fraction per hour (positive: longs pay shorts). The market closes at that settlement.",
     value: { type: "int256", decimals: 18, unit: "per hour" },
     params: [
       { name: "coin", description: "Hyperliquid perp name, e.g. BTC, ETH, SOL." },
-      { name: "hour", description: "The UTC hour, YYYY-MM-DDTHH (e.g. 2026-12-10T00)." },
+      { name: "hour", description: "The UTC hour the funding settles at, YYYY-MM-DDTHH: 2026-12-10T00 is the payment at 00:00 for 23:00-00:00." },
     ],
   },
   {
@@ -182,10 +173,10 @@ export const TEMPLATES: readonly TemplateInfo[] = [
     family: "macro",
     title: "BLS monthly value",
     description:
-      "One month of a U.S. Bureau of Labor Statistics series as first published: the CPI-U index level (not seasonally adjusted) or the unemployment rate (percent, seasonally adjusted). The market closes 10 minutes before the scheduled 08:30 ET release.",
-    value: { type: "int256", decimals: 6, unit: "index level or percent" },
+      "One month of the CPI-U index level (U.S. city average, all items, not seasonally adjusted; never revised) as BLS publishes it. The market closes 10 minutes before the scheduled 08:30 ET release.",
+    value: { type: "int256", decimals: 6, unit: "index level" },
     params: [
-      { name: "series", description: "cpi (CPI-U index level) or unemployment (unemployment rate, percent).", values: Object.keys(BLS_SERIES) },
+      { name: "series", description: "cpi (CPI-U index level), the only series.", values: Object.keys(BLS_SERIES) },
       { name: "month", description: "The reference month, YYYY-MM. Months with a scheduled release only." },
     ],
   },
@@ -292,7 +283,7 @@ export function normalizeParams(raw: Record<string, unknown>): TemplateParams {
     }
     case BLS_VALUE: {
       const series = oneOf(raw, "series", Object.keys(BLS_SERIES) as BlsSeries[]);
-      return { template: BLS_VALUE, series, month: month(raw, blsCalendar({ template: BLS_VALUE, series })) };
+      return { template: BLS_VALUE, series, month: month(raw, CPI_RELEASES) };
     }
     case BLS_CPI_YOY:
       return { template: BLS_CPI_YOY, month: month(raw, CPI_RELEASES) };
@@ -309,10 +300,6 @@ export function normalizeParams(raw: Record<string, unknown>): TemplateParams {
       throw new Error(`template must be one of ${TEMPLATE_IDS.join(", ")}`);
   }
 }
-
-/** The release calendar a BLS template reads by. */
-const blsCalendar = (p: { template: string; series?: BlsSeries }) =>
-  p.template === BLS_VALUE && p.series === "unemployment" ? EMPLOYMENT_RELEASES : CPI_RELEASES;
 
 /** The day a new FOMC target range takes effect: the day after the meeting (every scheduled meeting ends on a Wednesday). */
 export const fomcEffectiveDate = (meeting: string) => addDays(meeting, 1);
@@ -335,12 +322,14 @@ export function dataPointTimes(p: TemplateParams): DataPointTimes {
       return { closesAt, readyAt: closesAt + 60, fallbackDelaySecs: DAY };
     }
     case HL_FUNDING: {
-      const closesAt = dateMs(p.hour.slice(0, 10)) / 1000 + (Number(p.hour.slice(11)) + 1) * 3600;
+      // Hyperliquid stamps each payment at the top of the hour it settles (a few ms after it), for the
+      // hour before; the source reads the row stamped in `hour`, so trading stops when that payment is made.
+      const closesAt = dateMs(p.hour.slice(0, 10)) / 1000 + Number(p.hour.slice(11)) * 3600;
       return { closesAt, readyAt: closesAt + 120, fallbackDelaySecs: DAY };
     }
     case BLS_VALUE:
     case BLS_CPI_YOY: {
-      const release = blsCalendar(p)[p.month]!;
+      const release = CPI_RELEASES[p.month]!;
       return { closesAt: etToUnix(release, 8, 30) - RELEASE_MARGIN_SECS, readyAt: etToUnix(release, 8, 35), fallbackDelaySecs: 3 * DAY };
     }
     case FED_TARGET: {
@@ -368,14 +357,14 @@ export function latestPublished(p: TemplateParams, nowSecs: number): TemplatePar
       return { ...p, candleStartMs: Math.floor((nowSecs * 1000) / len) * len - len };
     }
     case HL_FUNDING: {
-      let ms = Math.floor(nowSecs / 3600) * 3_600_000 - 3_600_000;
+      let ms = Math.floor(nowSecs / 3600) * 3_600_000;
       const at = (t: number) => new Date(t).toISOString().slice(0, 13);
       if (!ready({ ...p, hour: at(ms) })) ms -= 3_600_000;
       return { ...p, hour: at(ms) };
     }
     case BLS_VALUE:
     case BLS_CPI_YOY: {
-      const months = Object.keys(blsCalendar(p)).filter((m) => ready({ ...p, month: m }));
+      const months = Object.keys(CPI_RELEASES).filter((m) => ready({ ...p, month: m }));
       return months.length ? { ...p, month: months.at(-1)! } : null;
     }
     case FED_TARGET: {
@@ -400,9 +389,9 @@ export function describeParams(p: TemplateParams): string {
     case HL_CANDLE_CLOSE:
       return `${p.coin} ${p.interval} close, ${new Date(p.candleStartMs + HL_INTERVAL_MS[p.interval]).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     case HL_FUNDING:
-      return `${p.coin} funding, ${p.hour.replace("T", " ")}h UTC`;
+      return `${p.coin} funding paid ${p.hour.replace("T", " ")}:00 UTC`;
     case BLS_VALUE:
-      return `${p.series === "cpi" ? "CPI-U index" : "Unemployment rate"}, ${monthLabel(p.month)}`;
+      return `CPI-U index, ${monthLabel(p.month)}`;
     case BLS_CPI_YOY:
       return `CPI YoY, ${monthLabel(p.month)}`;
     case FED_TARGET:

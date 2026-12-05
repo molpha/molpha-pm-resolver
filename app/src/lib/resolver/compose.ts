@@ -13,7 +13,6 @@ import {
   BLS_SERIES,
   BLS_VALUE,
   CPI_RELEASES,
-  EMPLOYMENT_RELEASES,
   FED_TARGET,
   FOMC_MEETINGS,
   HL_CANDLE_CLOSE,
@@ -97,7 +96,7 @@ export const COMPOSE_SCHEMA = {
     }),
     marketShape(HL_FUNDING, {
       coin: { enum: [...COMPOSE_COINS] },
-      hour: { type: "string", description: "The UTC hour the funding is for, YYYY-MM-DDTHH" },
+      hour: { type: "string", description: "The UTC hour the funding settles at (the payment at HH:00 for the hour before), YYYY-MM-DDTHH" },
     }),
     marketShape(BLS_CPI_YOY, { month }),
     marketShape(BLS_VALUE, { series: { enum: Object.keys(BLS_SERIES) }, month }),
@@ -140,9 +139,9 @@ Each market resolves YES if one fixed, published data point compares to a thresh
 
 Templates:
 1. ${HL_CANDLE_CLOSE}: close price (USD) of one Hyperliquid perpetual candle. coin SOL, BTC or ETH; interval 1h, 4h or 1d. Candles start on the UTC grid (1h every hour, 4h at 00/04/08/12/16/20 UTC, 1d at 00:00 UTC) and close at start + interval. closesAt is the candle's close in UTC (ISO 8601), on that grid. Threshold: at most ${decimals(HL_CANDLE_CLOSE)} decimals. Within ${days(HL_CANDLE_CLOSE)} days.
-2. ${HL_FUNDING}: the funding rate one Hyperliquid perp settled for one UTC hour, as a fraction per hour (0.0000125 is 0.00125% per hour; positive means longs pay shorts). coin SOL, BTC or ETH; hour YYYY-MM-DDTHH (UTC), which closes at the end of that hour. Threshold: at most ${decimals(HL_FUNDING)} decimals, as a fraction, not a percent. Within ${days(HL_FUNDING)} days.
+2. ${HL_FUNDING}: the funding rate one Hyperliquid perp settles at the top of one UTC hour, for the hour before it, as a fraction per hour (0.0000125 is 0.00125% per hour; positive means longs pay shorts). coin SOL, BTC or ETH; hour YYYY-MM-DDTHH (UTC) is the settlement: 2026-12-10T15 is the payment at 15:00 for 14:00-15:00, and trading closes at 15:00. "Funding for the 14:00 hour" therefore means hour 15. Threshold: at most ${decimals(HL_FUNDING)} decimals, as a fraction, not a percent. Within ${days(HL_FUNDING)} days.
 3. ${BLS_CPI_YOY}: U.S. CPI-U inflation, 12-month change in percent with one decimal (the headline figure, not seasonally adjusted). month is the reference month (the month the data is about, not the release month). Threshold: at most 1 decimal, in percent (3.1 means 3.1%).
-4. ${BLS_VALUE}: one month of a BLS series as first published. series "unemployment" (unemployment rate, percent, seasonally adjusted) or "cpi" (CPI-U index level, about 320-340). month is the reference month. Threshold: at most ${decimals(BLS_VALUE)} decimals.
+4. ${BLS_VALUE}: one month of the CPI-U index level (not seasonally adjusted, about 320-340); series is always "cpi". month is the reference month. The unemployment rate and payrolls are not supported (revised after first publication). Threshold: at most ${decimals(BLS_VALUE)} decimals.
 5. ${FED_TARGET}: the upper or lower bound of the federal funds target range, in percent, in effect the day after a scheduled FOMC meeting. meeting is the meeting's last day. Threshold: at most ${decimals(FED_TARGET)} decimals, in percent.
 6. ${TREASURY_YIELD}: U.S. Treasury par yield (Federal Reserve H.15) for one tenor (1M to 30Y) on one business day, percent. Trading on a day stops at 14:00 New York time that day. Threshold: at most ${decimals(TREASURY_YIELD)} decimals.
 7. ${OVERNIGHT_RATE}: the New York Fed's SOFR or EFFR for one business day, percent; it is published the next business day. Threshold: at most ${decimals(OVERNIGHT_RATE)} decimals.
@@ -150,14 +149,13 @@ Macro and rates markets (3-7) close within ${days(BLS_VALUE)} days.
 
 Calendars (reference month→release date, 08:30 New York time):
 - CPI: ${releases(CPI_RELEASES)}
-- Unemployment (Employment Situation): ${releases(EMPLOYMENT_RELEASES)}
 - FOMC meetings (last day, statement 14:00 New York time): ${FOMC_MEETINGS.join(", ")}
 
 Rules:
 - Ask, don't guess. If the data point, the time, the time zone or the threshold is ambiguous or missing, return kind "question" with one short question. A named time zone (ET, CET, ...) is fine: convert it to UTC.
 - A question relative to a value you are not given ("will the Fed cut", "will CPI rise from last month", "will SOL go up") has no threshold: ask for the level.
 - "By Friday" or "end of the week" for a price without a time is ambiguous: ask. "At the daily close on <date>" means the 1d candle closing at 00:00 UTC the next day. Pick the smallest candle interval whose close lands exactly on the requested time.
-- "The December CPI" or "November jobs report" names the reference month. A release date names the month released then (see the calendars).
+- "The December CPI" names the reference month. A release date names the month released then (see the calendars).
 - A data point whose trading would already be closed, or beyond the horizon, is kind "unsupported" with the reason.
 - Anything not covered by a template (other assets or series, ranges, "touches", averages, sports, elections, social media, events) is kind "unsupported" with a one-sentence reason naming what is supported.
 - With "unsupported", give in suggestion the nearest question a template can build, written as the person would ask it (e.g. "touches 80 this week" → "Will SOL's daily close be at or above 80 on <date>?"), or an empty string when nothing is close.

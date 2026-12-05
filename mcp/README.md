@@ -26,15 +26,15 @@ Templates (`template` in `create_market`, default `hl.candle.close@1`; definitio
 | Template | Settles on | Parameters | Trading stops |
 |---|---|---|---|
 | `hl.candle.close@1` | One Hyperliquid perp candle's close, USD, 4 decimals | `coin`, `interval` (1h, 4h, 1d), `closesAt` | At the candle's close |
-| `hl.funding@1` | One perp's settled funding rate for one UTC hour, a fraction per hour, 18 decimals | `coin`, `hour` | At the end of the hour |
-| `bls.value@1` | CPI-U index level (NSA) or the unemployment rate for one month, as first published, 6 decimals | `series` (cpi, unemployment), `month` | 10 min before the scheduled 08:30 ET release |
+| `hl.funding@1` | One perp's funding payment at the top of a UTC hour (for the hour before), a fraction per hour, 18 decimals | `coin`, `hour` (the payment time) | At the payment |
+| `bls.value@1` | CPI-U index level (NSA, never revised) for one month, 6 decimals | `series` (cpi), `month` | 10 min before the scheduled 08:30 ET release |
 | `bls.cpiYoy@1` | CPI-U 12-month change for one month, percent, 1 decimal | `month` | 10 min before the scheduled 08:30 ET release |
 | `fed.target@1` | Upper or lower bound of the fed funds target range the day after an FOMC meeting, percent, 5 decimals | `meeting`, `bound` | 10 min before the 14:00 ET statement |
 | `treasury.yield@1` | H.15 Treasury par yield for one tenor and day, percent, 5 decimals | `tenor`, `date` | 14:00 ET that day |
 | `rates.overnight@1` | SOFR or EFFR for one day, percent, 5 decimals | `rate`, `date` | 07:30 ET on the publication day |
 
 Nothing in a source says when its value becomes public, so the BLS and FOMC templates carry the
-official calendars (read 2026-12-05; CPI and jobs reports through November 2027, FOMC meetings
+official calendars (read 2026-12-05; CPI releases through November 2027, FOMC meetings
 through 2027) and refuse a month or meeting outside them. `resolvableFrom` is the publication time,
 and the fallback resolver waits 3 days past it for these templates (1 day for Hyperliquid). Except
 CPI YoY, each source is byte-identical to the Molpha Data catalog template it names

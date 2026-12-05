@@ -18,8 +18,8 @@ export default function Home() {
         </h1>
 
         <p className="mt-[24px] text-[15px] md:text-[17px] leading-[1.6] text-text-dim max-w-[66ch]">
-          Each market binds one data point when it is created: a Hyperliquid candle close or funding hour, a CPI or
-          jobs release, an FOMC decision, a Treasury yield or SOFR. Once the value is out, Molpha nodes fetch it and
+          Each market binds one data point when it is created: a Hyperliquid candle close or hourly funding payment,
+          a CPI release, an FOMC decision, a Treasury yield or SOFR. Once the value is out, Molpha nodes fetch it and
           sign it. Anyone can submit that attestation, and the resolver
           program, which owns the pm-AMM market, checks the source, the signatures, the timestamp and the rule
           before it settles YES or NO.

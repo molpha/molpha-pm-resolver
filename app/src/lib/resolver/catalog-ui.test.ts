@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TEMPLATES, checkOpenable, checkThreshold } from "./catalog/rules";
-import { exampleMarket, exampleQuestion, nextDataPoint, nextLabel, quickReplies } from "./catalog-ui";
+import { TEMPLATES, checkOpenable, checkThreshold, normalizeParams } from "./catalog/rules";
+import { chooseTime, exampleMarket, exampleQuestion, nextDataPoint, nextLabel, quickReplies } from "./catalog-ui";
 
 const now = Date.UTC(2026, 11, 5, 10, 30) / 1000; // Saturday 10:30 UTC
 
@@ -45,3 +45,23 @@ test("quick replies come from the calendar and only for dated templates", () => 
   assert.deepEqual(quickReplies("hl.candle.close@1", now), []);
   assert.deepEqual(quickReplies(null, now), []);
 });
+
+test("a chosen data point stays chosen once it can no longer open; only an empty field takes a default", () => {
+  const months = ["2026-10", "2026-11", "2026-12", "2027-01"];
+  // At 13:11 UTC on Dec 10, November CPI (trading to 13:20) can still open; at 13:15 it cannot.
+  const opensAt = (nowSecs: number) => (m: string) => checkOpen("bls.cpiYoy@1", m, nowSecs);
+  const before = Date.UTC(2026, 11, 10, 13, 5) / 1000;
+  const after = Date.UTC(2026, 11, 10, 13, 15) / 1000;
+  assert.deepEqual(chooseTime(months, "2026-11", opensAt(before)), { options: ["2026-11", "2026-12", "2027-01"], value: "2026-11", closed: null });
+  assert.deepEqual(chooseTime(months, "2026-11", opensAt(after)), { options: ["2026-11", "2026-12", "2027-01"], value: "2026-11", closed: "2026-11" });
+  assert.deepEqual(chooseTime(months, "", opensAt(after)), { options: ["2026-12", "2027-01"], value: "2026-12", closed: null });
+});
+
+function checkOpen(template: "bls.cpiYoy@1", month: string, nowSecs: number): boolean {
+  try {
+    checkOpenable(normalizeParams({ template, month }), nowSecs);
+    return true;
+  } catch {
+    return false;
+  }
+}

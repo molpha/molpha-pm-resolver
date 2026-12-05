@@ -98,7 +98,8 @@ export function buildSource(params: TemplateParams): ParsedSource {
       });
     }
     case HL_FUNDING: {
-      // Catalog perp.hyperliquid.funding (core dex, a settled hour, unit hourly).
+      // Catalog perp.hyperliquid.funding (core dex, a settled hour, unit hourly): the one row stamped in
+      // `hour`, which is the payment made at its top for the hour before.
       const start = dateMs(p.hour.slice(0, 10)) + Number(p.hour.slice(11)) * 3_600_000;
       const body = JSON.stringify({ type: "fundingHistory", coin: p.coin, startTime: start, endTime: start + 3_600_000 - 1 });
       return defineSource({
