@@ -43,8 +43,9 @@ Transactions come back as bytes (`messageBytes`, `unsignedWire`, `signers`): a c
 `@solana/kit` or `@solana/web3.js` copy signs `messageBytes` (ed25519) and calls `signedWire`.
 `@anchor-lang/core`, `@solana/web3.js`, `@solana/spl-token` and `@molpha/sdk` are peer dependencies.
 
-Creation is v1-only (`init_binding` carries the whole preimage): the signing wallet must support
-v1 transactions.
+This package creates markets in one v1 transaction (`init_binding` carries the whole preimage), so
+the signer must support v1; keypairs do. The program also has a legacy path (`begin_binding` +
+`append_preimage`), built only by the web app for now.
 
 ## Development
 

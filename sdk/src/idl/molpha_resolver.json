@@ -8,6 +8,183 @@
   },
   "instructions": [
     {
+      "name": "append_preimage",
+      "docs": [
+        "Creator: the next preimage chunk of a `Writing` binding; the last one checks the keccak."
+      ],
+      "discriminator": [
+        194,
+        226,
+        73,
+        249,
+        154,
+        155,
+        6,
+        225
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": [
+            "binding"
+          ]
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "binding.market",
+                "account": "Binding"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "chunk",
+          "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "begin_binding",
+      "docs": [
+        "Creator: `init_binding` for wallets without v1 transactions: allocate the binding for the",
+        "whole preimage and store its first chunk. The binding is `Writing` until the last chunk."
+      ],
+      "discriminator": [
+        47,
+        111,
+        73,
+        106,
+        31,
+        122,
+        41,
+        189
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "args.binding.market_id"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                230,
+                11,
+                216,
+                166,
+                97,
+                199,
+                123,
+                207,
+                167,
+                171,
+                211,
+                156,
+                233,
+                61,
+                237,
+                53,
+                57,
+                36,
+                9,
+                216,
+                222,
+                103,
+                112,
+                255,
+                94,
+                34,
+                20,
+                176,
+                230,
+                154,
+                132,
+                194
+              ]
+            }
+          }
+        },
+        {
+          "name": "binding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  110,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "BeginBindingArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "claim_creator_fees",
       "docs": [
         "Anyone: move the creator fees the auth PDA collected to the creator's token account."
@@ -887,6 +1064,41 @@
       }
     },
     {
+      "name": "BeginBindingArgs",
+      "docs": [
+        "`init_binding` for wallets that cannot sign a v1 transaction: the preimage arrives in chunks.",
+        "",
+        "The account is allocated for the whole preimage (`preimage_len`) and starts `Writing` with the",
+        "first chunk in `binding.source_preimage`; `append_preimage` adds the rest. When the last byte",
+        "lands, the keccak is checked against `source_id` and the binding becomes `Ready`, exactly as",
+        "`init_binding` leaves it. Same layout as `init_binding`'s accounts: no field records the target",
+        "length, it is the account size (`Binding::space`).",
+        "",
+        "The market id is public from this transaction on, before `create_market` lands, so the market",
+        "can be squatted (see `close_binding`). Send the chunks and `create_market` back to back."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "preimage_len",
+            "docs": [
+              "Total preimage length; `binding.source_preimage` is the first chunk."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "binding",
+            "type": {
+              "defined": {
+                "name": "InitBindingArgs"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "Binding",
       "docs": [
         "PDA `[\"binding\", market]`. Fixed-size fields first, so `source_id` and `status` sit at fixed",
@@ -1020,6 +1232,9 @@
           },
           {
             "name": "Live"
+          },
+          {
+            "name": "Writing"
           }
         ]
       }

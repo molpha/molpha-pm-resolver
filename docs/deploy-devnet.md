@@ -126,8 +126,9 @@ After an upgrade that changes the interface, use `anchor idl upgrade` with the s
 
 ### 5. Smoke test: create a market
 
-Creation is one v1 transaction, so it needs a v1-capable signer. A keypair file works; in a browser
-wallet that means Backpack. Get mUSDC from the pm-AMM devnet faucet (via the pm-AMM app;
+`pnpm create-market` sends one v1 transaction, so it needs a v1-capable signer; a keypair file
+works. In the browser app, Backpack uses the same v1 transaction and other wallets the legacy
+fallback (`begin_binding` + `append_preimage`). Get mUSDC from the pm-AMM devnet faucet (via the pm-AMM app;
 `POST https://pm-amm-devnet.vercel.app/api/faucet` per the builder kit, not tested here).
 
 ```bash
@@ -199,7 +200,7 @@ longer resolve. Do not do this while markets are open.
 | `ProgramAccountNotFound` in simulation | The resolver is not deployed on that cluster, or `RESOLVER_PROGRAM_ID` points elsewhere |
 | `MaxLoadedAccountsDataSizeExceeded` or a 0-CU failure | A v1 transaction without its limits: an unset compute or loaded-data limit means 0. `market.ts` sets both |
 | "transaction too large" | Sent as base58; a v1 transaction over 1232 bytes must use `encoding: "base64"` |
-| Wallet fails to sign | The wallet lacks v1. Check `supportedTransactionVersions` includes `1`; use Backpack |
+| Wallet fails to sign v1 | The wallet lacks v1 (`supportedTransactionVersions` without `1`); the app falls back to legacy transactions |
 | `EndTooSoon` | `end_ts` within 300 s of the chain clock; pick a later candle |
 | preflight: pm-AMM sha256 changed | pm-AMM was upgraded on devnet. Re-run `scripts/fetch-fixtures.sh`, update the pinned hash, and re-run the suite before deploying |
 | Keeper: preview fails | The candle is not closed yet, or Hyperliquid no longer serves it (1m candles expire after ~3.5 days) |

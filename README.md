@@ -15,7 +15,9 @@ corrections in the implementation plan).
 | Instruction | Signer | Does |
 | --- | --- | --- |
 | `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, its whole preimage (≤ 2 KiB, `keccak256 == source_id`), rule, `min_signatures` (≥ 2), `observe_after`, a required fallback key with `fallback_after ≥ observe_after + 1 day`, `void_values` |
-| `close_binding` | creator | Returns the rent of a binding whose market was never created (status `Ready`) |
+| `begin_binding` | creator | `init_binding` for wallets without v1: same checks, the account sized for `preimage_len`, only the first chunk stored; status `Writing` (2) |
+| `append_preimage` | creator | Next chunk of a `Writing` binding; the last one checks `keccak256 == source_id` and makes it `Ready` |
+| `close_binding` | creator | Returns the rent of a binding whose market was never created (status `Ready` or `Writing`) |
 | `create_market` | creator | Funds the auth PDA, CPIs `initialize_market` with it signing, sweeps it to 0, creates its fee ATA |
 | `resolve` | anyone | Registry canonical + live at the clock, source, quorum floor (node signers only), `observe_after ≤ ts ≤ now+60s`, not a void value, signature, rule → CPI `resolve_market` |
 | `fallback_resolve` | fallback key | Only after `fallback_after`, only while unresolved |
@@ -37,9 +39,10 @@ corrections in the implementation plan).
   resolve either side while the market is unresolved. The oracle path stays open throughout, so a
   keeper that resolves before `fallback_after` always settles from data.
 - **Squatting (split creation only).** Created in one v1 transaction (below), the binding and the
-  market land together, so there is nothing to squat. A client that sends `init_binding` and
-  `create_market` separately makes the market id public in between: anyone can create that pm-AMM
-  market first, `create_market` then fails, and `close_binding` returns the rent. Use random ids.
+  market land together, so there is nothing to squat. The legacy fallback (`begin_binding`, then
+  `append_preimage` + `create_market`) and any client that sends `init_binding` and `create_market`
+  separately make the market id public in between: anyone can create that pm-AMM market first,
+  `create_market` then fails, and `close_binding` returns the rent. Use random ids.
 
 ## Creating a market: one v1 transaction
 
@@ -52,16 +55,28 @@ preimage, 4 void values), 171k CU. `@molpha/pm-markets` (`sdk/src/market.ts`) bu
 - In v1 an **unset compute-unit or loaded-data limit means 0**: set both in the message config
   (`CREATE_CU_LIMIT` 400k, loaded data 64 MiB). There are no ComputeBudget instructions.
 - Send a v1 transaction over 1232 bytes with `encoding: "base64"`.
-- There is no chunked upload: `init_binding` takes the whole preimage. A source up to about 600
-  bytes still fits a legacy `init_binding` (613 bytes measured 1070), but larger sources, such as
-  the 854-byte Hyperliquid candle, need a v1 transaction.
-- **Decided (2026-12-03): market creation is v1-only.** In the announcements found on 2026-12-03
-  (newest dated 2 October) only Backpack signs v1; Phantom and Solflare had announced nothing, and
-  Ledger rejects v1 even through Phantom.
-  The app reads the wallet's Wallet Standard `solana:signTransaction` feature and offers creation
-  only when `supportedTransactionVersions` includes `1` (`@solana/wallet-standard-features`
-  ≥ 1.5.0); otherwise it asks for a v1 wallet (Backpack). Trading, liquidity and the keeper's
-  `resolve` (609 bytes) stay legacy-sized and work in any wallet.
+- A source up to about 600 bytes still fits a legacy `init_binding` (613 bytes measured 1070); the
+  854-byte Hyperliquid candle builds to about 1271 bytes, over the 1232 legacy limit.
+- Only Backpack had announced v1 signing (checked 2026-12-03); Phantom and Solflare had not, and
+  Ledger rejects v1 even through Phantom. The app reads the wallet's Wallet Standard
+  `solana:signTransaction` feature and uses the v1 path when `supportedTransactionVersions`
+  includes `1` (`@solana/wallet-standard-features` ≥ 1.5.0).
+
+## Creating a market without v1 (legacy fallback, 2026-12-05)
+
+Wallets without v1 create the same market in legacy transactions, signed in one prompt
+(`signAllTransactions`) and sent in order, each confirmed before the next:
+
+1. `begin_binding` with the first 700 preimage bytes: 1119 bytes.
+2. Middle `append_preimage` chunks of up to 900 bytes (none for the HL candle).
+3. The last chunk + `create_market` (+ the liquidity deposit when it fits): 953 bytes, 1044 with a
+   100 mUSDC deposit.
+
+The binding is allocated for the whole preimage in step 1 and becomes `Ready` only when the last
+byte lands and its keccak matches; `create_market` refuses a `Writing` binding. Not atomic: see
+Squatting above. The app builds it in `createMarketLegacyTransactions`
+(`app/src/lib/resolver/market.ts`); `fixtures/app_create_legacy.json` is run by the Rust suite.
+Trading, liquidity and the keeper's `resolve` (609 bytes) are legacy-sized in any case.
 
 ## Deploying
 

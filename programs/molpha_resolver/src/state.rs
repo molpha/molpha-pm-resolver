@@ -32,6 +32,9 @@ pub enum BindingStatus {
     Ready,
     /// pm-AMM market created with the auth PDA as authority.
     Live,
+    /// `begin_binding`: preimage still arriving (`append_preimage`). Last, so `Ready` = 0 and
+    /// `Live` = 1 keep their bytes.
+    Writing,
 }
 
 /// PDA `["binding", market]`. Fixed-size fields first, so `source_id` and `status` sit at fixed
@@ -72,7 +75,8 @@ impl Binding {
     pub const STATUS_OFFSET: usize = 8 + 32 + 32 + 32 + 8 + 8 + 1 + 1 + 32 + 1 + 8 + 32 + 8;
 
     /// Exact account size: `INIT_SPACE` counts both vectors empty (`max_len(0)`, length prefixes
-    /// only), so only their contents are added. Accounts are never resized.
+    /// only), so only their contents are added. Accounts are never resized; a `Writing` binding is allocated for
+    /// its whole preimage up front (`begin_binding`).
     pub fn space(preimage_len: usize, void_values: usize) -> usize {
         8 + Self::INIT_SPACE + 32 * void_values + preimage_len
     }

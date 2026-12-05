@@ -14,6 +14,7 @@ import { RPC_URL, USDC_MINT, solscanTxUrl } from "@/lib/constants";
 import {
   MARKET_INTERVALS,
   RULE_SYMBOL,
+  buildCreateLegacyTransactions,
   buildCreateTransaction,
   buildSpec,
   defaultName,
@@ -23,7 +24,8 @@ import {
   simulateWire,
   type CreateForm,
 } from "@/lib/resolver/create";
-import { bindingFieldsFromSource } from "@/lib/resolver/market";
+import { bindingFieldsFromSource, marketAccounts } from "@/lib/resolver/market";
+import { RESOLVER_PROGRAM_ID } from "@/lib/resolver/programs";
 import { HL_INTERVAL_MS, type HlInterval } from "@/lib/resolver/sources";
 import { v1Signer } from "@/lib/resolver/v1-signer";
 import type { RuleOp } from "@/lib/resolver/programs";
@@ -54,7 +56,7 @@ export default function CreateMarketPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { connection } = useConnection();
-  const { publicKey, wallet } = useWallet();
+  const { publicKey, wallet, signAllTransactions } = useWallet();
   const mids = useHlMids();
 
   const [coin, setCoin] = useState("SOL");
@@ -124,6 +126,34 @@ export default function CreateMarketPage() {
   }, [coin, interval, candleStartMs, op, threshold, minSignatures, fallback, name, pricePct]);
 
   const signer = v1Signer(wallet?.adapter, publicKey?.toBase58());
+  // Wallets without v1 sign the same market as two or three legacy transactions in one prompt.
+  const legacy = !signer.ok && !!signAllTransactions;
+  const canCreate = signer.ok || legacy;
+
+  /** Sign every legacy transaction in one prompt, then send each and wait for it before the next. */
+  const createLegacy = async (spec: Parameters<typeof buildCreateLegacyTransactions>[2]) => {
+    if (!publicKey || !signAllTransactions) throw new Error("Connect a wallet.");
+    const { txs, blockhash, lastValidBlockHeight } = await buildCreateLegacyTransactions(connection, publicKey, spec, form.liquidity);
+    const signed = await signAllTransactions(txs);
+    const binding = marketAccounts(RESOLVER_PROGRAM_ID, spec.marketId, spec.collateralMint).binding.toBase58();
+    for (let i = 0; i < signed.length; i++) {
+      try {
+        const signature = await connection.sendRawTransaction(signed[i]!.serialize(), { preflightCommitment: "confirmed" });
+        toast.info(`Sent ${i + 1} of ${signed.length}, confirming…`);
+        const conf = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
+        if (conf.value.err) throw new Error(JSON.stringify(conf.value.err));
+      } catch (e) {
+        const why = e instanceof Error ? e.message : JSON.stringify(e);
+        // After the first one lands the binding exists: the creator can close it for its rent.
+        throw new Error(
+          i === 0
+            ? `Transaction 1 of ${signed.length} failed: ${why}`
+            : `Transaction ${i + 1} of ${signed.length} failed: ${why}. The market was not created; its binding ${binding} holds your rent until closed.`,
+          { cause: e },
+        );
+      }
+    }
+  };
 
   const run = async (mode: "simulate" | "create") => {
     if (!publicKey) return;
@@ -139,7 +169,14 @@ export default function CreateMarketPage() {
         if (sim.err) console.warn("simulation logs", sim.logs);
         return;
       }
-      if (!signer.ok) throw new Error(signer.reason);
+      if (!signer.ok) {
+        if (!legacy || !signAllTransactions) throw new Error(signer.reason);
+        await createLegacy(spec);
+        toast.success("Market created", { description: spec.name });
+        await queryClient.invalidateQueries({ queryKey: ["markets"] });
+        router.push(`/market/${marketId.toString()}`);
+        return;
+      }
       const signed = await signer.sign(built.wire);
       const signature = await sendWire(RPC_URL, signed);
       toast.info("Sent, confirming…");
@@ -295,7 +332,13 @@ export default function CreateMarketPage() {
               <p className="text-[12px] text-muted font-mono">Connect a wallet to create a market.</p>
             ) : (
               <div className="space-y-[8px]">
-                {!signer.ok && <p className="text-[12px] text-no font-mono leading-[1.5]">{signer.reason}</p>}
+                {!canCreate && <p className="text-[12px] text-no font-mono leading-[1.5]">{signer.reason}</p>}
+                {legacy && (
+                  <p className="text-[11px] text-muted font-mono leading-[1.5]">
+                    Your wallet does not sign v1 transactions, so the market is created in two or three
+                    transactions, signed in one prompt and sent in order.
+                  </p>
+                )}
                 <div className="flex gap-[8px]">
                   <Button
                     variant="secondary"
@@ -306,7 +349,7 @@ export default function CreateMarketPage() {
                   </Button>
                   <Button
                     className="flex-1"
-                    disabled={!preview.ok || !signer.ok || busy !== null}
+                    disabled={!preview.ok || !canCreate || busy !== null}
                     onClick={() => run("create")}
                   >
                     {busy === "create" ? "Creating…" : "Create market"}

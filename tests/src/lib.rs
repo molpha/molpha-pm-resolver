@@ -24,7 +24,7 @@ use solana_transaction_error::TransactionError;
 
 use molpha_resolver::{
     constants::MPL_TOKEN_METADATA_ID,
-    instructions::{CreateMarketArgs, InitBindingArgs},
+    instructions::{BeginBindingArgs, CreateMarketArgs, InitBindingArgs},
     pm_amm,
     state::{Binding, OutcomeSide, RuleOp, ValueKind},
 };
@@ -507,6 +507,46 @@ pub fn ix_claim_creator_fees(
     }
 }
 
+/// `begin_binding`: `args.source_preimage` is the first chunk of a `preimage_len`-byte preimage.
+pub fn ix_begin_binding(
+    creator: &Pubkey,
+    market_id: u64,
+    preimage_len: u16,
+    args: InitBindingArgs,
+) -> Instruction {
+    let p = pdas(market_id);
+    Instruction {
+        program_id: molpha_resolver::ID,
+        accounts: molpha_resolver::accounts::BeginBinding {
+            creator: *creator,
+            market: p.market,
+            binding: p.binding,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data: molpha_resolver::instruction::BeginBinding {
+            args: BeginBindingArgs {
+                preimage_len,
+                binding: args,
+            },
+        }
+        .data(),
+    }
+}
+
+pub fn ix_append_preimage(creator: &Pubkey, market_id: u64, chunk: Vec<u8>) -> Instruction {
+    let p = pdas(market_id);
+    Instruction {
+        program_id: molpha_resolver::ID,
+        accounts: molpha_resolver::accounts::AppendPreimage {
+            creator: *creator,
+            binding: p.binding,
+        }
+        .to_account_metas(None),
+        data: molpha_resolver::instruction::AppendPreimage { chunk }.data(),
+    }
+}
+
 pub fn ix_close_binding(creator: &Pubkey, market_id: u64) -> Instruction {
     let p = pdas(market_id);
     Instruction {
@@ -848,5 +888,48 @@ pub fn keeper_create_v1(creator: &Pubkey) -> (u64, Pubkey, Vec<Instruction>, usi
         Pubkey::from_str_const(v["collateralMint"].as_str().unwrap()),
         ixs,
         v["v1Size"].as_u64().unwrap() as usize,
+    )
+}
+
+/// `fixtures/app_create_legacy.json`: the app's legacy create transactions (instructions per
+/// transaction, compute budget omitted), with the creator placeholder replaced by `creator`.
+pub fn app_create_legacy(creator: &Pubkey) -> (u64, Pubkey, Vec<(usize, Vec<Instruction>)>) {
+    let v: serde_json::Value =
+        serde_json::from_slice(&read_fixture("app_create_legacy.json")).unwrap();
+    let placeholder = Pubkey::from_str_const(v["creator"].as_str().unwrap());
+    let txs = v["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            let ixs = t["instructions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|ix| Instruction {
+                    program_id: Pubkey::from_str_const(ix["programId"].as_str().unwrap()),
+                    accounts: ix["keys"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|k| {
+                            let key = Pubkey::from_str_const(k["pubkey"].as_str().unwrap());
+                            AccountMeta {
+                                pubkey: if key == placeholder { *creator } else { key },
+                                is_signer: k["isSigner"].as_bool().unwrap(),
+                                is_writable: k["isWritable"].as_bool().unwrap(),
+                            }
+                        })
+                        .collect(),
+                    data: unhex(ix["data"].as_str().unwrap()),
+                })
+                .collect();
+            (t["size"].as_u64().unwrap() as usize, ixs)
+        })
+        .collect();
+    (
+        v["marketId"].as_u64().unwrap(),
+        Pubkey::from_str_const(v["collateralMint"].as_str().unwrap()),
+        txs,
     )
 }

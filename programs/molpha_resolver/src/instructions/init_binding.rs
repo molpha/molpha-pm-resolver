@@ -55,8 +55,32 @@ pub struct InitBinding<'info> {
 }
 
 pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<()> {
-    let now = Clock::get()?.unix_timestamp;
+    require!(
+        !args.source_preimage.is_empty() && args.source_preimage.len() <= MAX_PREIMAGE_LEN,
+        ResolverError::BadPreimageLength
+    );
+    require!(
+        hashv(&[args.source_preimage.as_slice()]).to_bytes() == args.source_id,
+        ResolverError::SourceIdMismatch
+    );
+    check_terms(&args, &ctx.accounts.market)?;
+    let creator = ctx.accounts.creator.key();
+    let market = ctx.accounts.market.key();
+    let bump = ctx.bumps.binding;
+    fill_binding(
+        &mut ctx.accounts.binding,
+        market,
+        creator,
+        bump,
+        args,
+        BindingStatus::Ready,
+    );
+    Ok(())
+}
 
+/// Every check on the market's terms except the preimage ones (shared with `begin_binding`).
+pub(crate) fn check_terms(args: &InitBindingArgs, market: &UncheckedAccount) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
     require!(
         args.end_ts > now.saturating_add(MIN_MARKET_SECS),
         ResolverError::EndTooSoon
@@ -68,14 +92,6 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
     require!(
         args.min_signatures >= MIN_SIGNATURES_FLOOR,
         ResolverError::MinSignaturesTooLow
-    );
-    require!(
-        !args.source_preimage.is_empty() && args.source_preimage.len() <= MAX_PREIMAGE_LEN,
-        ResolverError::BadPreimageLength
-    );
-    require!(
-        hashv(&[args.source_preimage.as_slice()]).to_bytes() == args.source_id,
-        ResolverError::SourceIdMismatch
     );
     require!(
         args.void_values.len() <= MAX_VOID_VALUES,
@@ -90,19 +106,24 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
             && args.fallback_after >= args.observe_after.saturating_add(MIN_FALLBACK_DELAY_SECS),
         ResolverError::BadFallback
     );
-    let market = &ctx.accounts.market;
     require!(
         market.data_is_empty() && market.owner == &System::id(),
         ResolverError::MarketExists
     );
+    Ok(())
+}
 
-    let market_key = market.key();
-    let (_, auth_bump) =
-        Pubkey::find_program_address(&[AUTH_SEED, market_key.as_ref()], &crate::ID);
-
-    let binding = &mut ctx.accounts.binding;
-    binding.market = market_key;
-    binding.creator = ctx.accounts.creator.key();
+pub(crate) fn fill_binding(
+    binding: &mut Binding,
+    market: Pubkey,
+    creator: Pubkey,
+    bump: u8,
+    args: InitBindingArgs,
+    status: BindingStatus,
+) {
+    let (_, auth_bump) = Pubkey::find_program_address(&[AUTH_SEED, market.as_ref()], &crate::ID);
+    binding.market = market;
+    binding.creator = creator;
     binding.source_id = args.source_id;
     binding.market_id = args.market_id;
     binding.end_ts = args.end_ts;
@@ -113,10 +134,9 @@ pub fn init_binding(ctx: Context<InitBinding>, args: InitBindingArgs) -> Result<
     binding.observe_after = args.observe_after;
     binding.fallback_resolver = args.fallback_resolver;
     binding.fallback_after = args.fallback_after;
-    binding.status = BindingStatus::Ready;
-    binding.bump = ctx.bumps.binding;
+    binding.status = status;
+    binding.bump = bump;
     binding.auth_bump = auth_bump;
     binding.void_values = args.void_values;
     binding.source_preimage = args.source_preimage;
-    Ok(())
 }

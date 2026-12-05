@@ -37,7 +37,7 @@ export const authPda = (market: web3.PublicKey, resolver = RESOLVER_PROGRAM_ID) 
 
 export type ValueKind = "int256" | "uint256" | "word";
 export type RuleOp = "gt" | "gte" | "lt" | "lte" | "eq";
-export type BindingStatus = "ready" | "live";
+export type BindingStatus = "ready" | "live" | "writing";
 
 /** Byte offset of `Binding.status` (`state.rs`), for `getProgramAccounts` filters. */
 export const BINDING_STATUS_OFFSET = 203;

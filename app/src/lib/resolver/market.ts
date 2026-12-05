@@ -235,6 +235,75 @@ export function toKitInstruction(ix: web3.TransactionInstruction): Instruction {
   };
 }
 
+/** Legacy (and v0) wire limit: what wallets without v1 support can sign. */
+export const LEGACY_MAX_TRANSACTION_SIZE = 1232;
+/** Preimage bytes in `begin_binding`; the HL candle source (854 B) is begin(700) + append(154). */
+export const BEGIN_CHUNK = 700;
+/** Preimage bytes per middle `append_preimage` (a lone append fits about 1100). */
+export const APPEND_CHUNK = 900;
+
+export async function beginBindingInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec, firstChunk: Uint8Array) {
+  const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
+  return program.methods
+    .beginBinding!({ preimageLen: spec.source.bytes.length, binding: { ...initArgs(spec), sourcePreimage: Buffer.from(firstChunk) } })
+    .accountsStrict({ creator, market: a.market, binding: a.binding, systemProgram: web3.SystemProgram.programId })
+    .instruction();
+}
+
+export async function appendPreimageInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec, chunk: Uint8Array) {
+  const a = marketAccounts(program.programId, spec.marketId, spec.collateralMint);
+  return program.methods
+    .appendPreimage!(Buffer.from(chunk))
+    .accountsStrict({ creator, binding: a.binding })
+    .instruction();
+}
+
+const legacySize = (tx: web3.Transaction) => 1 + 64 * 1 + tx.serializeMessage().length;
+
+/**
+ * Market creation for wallets that cannot sign v1: `begin_binding` with the first preimage chunk,
+ * `append_preimage` for the rest, and the last chunk together with `create_market`. `extra` (the
+ * liquidity deposit) joins the last transaction if it fits, else gets its own. Every transaction is
+ * legacy and at most 1232 bytes; send them in order, each confirmed before the next.
+ *
+ * Unlike the v1 path this is not atomic: from the first transaction on the market id is public, so
+ * a stranger can squat it with pm-AMM `initialize_market` before `create_market` lands. The creator
+ * then loses only fees and gets the binding's rent back with `close_binding`.
+ */
+export async function createMarketLegacyTransactions(
+  program: Program,
+  creator: web3.PublicKey,
+  spec: MarketSpec,
+  blockhash: string,
+  extra: web3.TransactionInstruction[] = [],
+): Promise<web3.Transaction[]> {
+  const bytes = spec.source.bytes;
+  const first = bytes.subarray(0, BEGIN_CHUNK);
+  const rest: Uint8Array[] = [];
+  for (let i = BEGIN_CHUNK; i < bytes.length; i += APPEND_CHUNK) rest.push(bytes.subarray(i, i + APPEND_CHUNK));
+  const last = rest.pop();
+
+  const tx = (cu: number | null, ixs: web3.TransactionInstruction[]) => {
+    const t = new web3.Transaction({ feePayer: creator, recentBlockhash: blockhash });
+    if (cu) t.add(web3.ComputeBudgetProgram.setComputeUnitLimit({ units: cu }));
+    t.add(...ixs);
+    const size = legacySize(t);
+    if (size > LEGACY_MAX_TRANSACTION_SIZE) throw new Error(`a create transaction is ${size} bytes, over the legacy limit`);
+    return t;
+  };
+  const out = [tx(null, [await beginBindingInstruction(program, creator, spec, first)])];
+  for (const chunk of rest) out.push(tx(null, [await appendPreimageInstruction(program, creator, spec, chunk)]));
+  const create = await createMarketInstruction(program, creator, spec);
+  const closing = last ? [await appendPreimageInstruction(program, creator, spec, last), create] : [create];
+  try {
+    out.push(tx(extra.length > 0 ? CREATE_WITH_LIQUIDITY_CU_LIMIT : CREATE_CU_LIMIT, [...closing, ...extra]));
+  } catch {
+    out.push(tx(CREATE_CU_LIMIT, closing));
+    if (extra.length > 0) out.push(tx(CREATE_WITH_LIQUIDITY_CU_LIMIT, extra));
+  }
+  return out;
+}
+
 /** `init_binding` + `create_market` (+ `extra`) as one unsigned v1 transaction message. */
 export async function createMarketV1Message(
   program: Program,
