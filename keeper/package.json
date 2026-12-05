@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=source --import tsx --test src/*.test.ts",
     "create-market": "tsx --conditions=source src/create-market.ts",
-    "adversarial": "tsx --conditions=source src/adversarial-cli.ts"
+    "adversarial": "tsx --conditions=source src/adversarial-cli.ts",
+    "migrate": "tsx --conditions=source src/migrate-cli.ts"
   },
   "engines": {
     "node": ">=20.19.0"

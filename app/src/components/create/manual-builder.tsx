@@ -7,6 +7,7 @@ import {
   HL_CANDLE_CLOSE,
   HL_FUNDING,
   HL_INTERVAL_MS,
+  HL_OPEN_INTEREST,
   OVERNIGHT_RATES,
   TEMPLATES,
   TENORS,
@@ -41,6 +42,8 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
   const t = f.template;
   const tag = (k: Parameters<typeof f.agentSet.has>[0]) => f.agentSet.has(k);
   const isCandle = t === HL_CANDLE_CLOSE;
+  const isOi = t === HL_OPEN_INTEREST;
+  const hh = (h: string, plusMin = 0) => `${h.slice(11)}:${String(plusMin).padStart(2, "0")}`;
   return (
     <div className="space-y-[14px]">
       {onBackToDraft && f.agentSet.size > 0 && (
@@ -78,8 +81,8 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
         <p className="text-[12px] text-text-dim leading-[1.5]">{f.info.description}</p>
       </Step>
 
-      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which payment" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
-        {(isCandle || t === HL_FUNDING) && (
+      <Step n={2} title={isCandle ? "Which candle" : t === HL_FUNDING ? "Which payment" : isOi ? "Which hour" : t.startsWith("bls.") ? "Which month" : t === "fed.target@1" ? "Which meeting" : "Which day"}>
+        {(isCandle || t === HL_FUNDING || isOi) && (
           <Field label="ASSET" tag={tag("coin")}>
             <div className="flex gap-[6px] flex-wrap">
               {COINS.map((c) => (
@@ -119,6 +122,19 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
               label={(h) => `paid ${h.replace("T", " ")}:00 UTC · for ${String((+h.slice(11) + 23) % 24).padStart(2, "0")}:00 → ${h.slice(11)}:00`}
             />
             <p className="text-[10px] text-muted font-mono mt-[4px]">Hyperliquid pays funding at the top of each hour for the hour before. Trading closes when the payment is made.</p>
+          </Field>
+        )}
+
+        {isOi && (
+          <Field label="READ AT (UTC)" tag={tag("hour")}>
+            <TimeSelect
+              choice={f.choices.hours}
+              onChange={(v) => f.set({ hour: v })}
+              label={(h) => `read ${h.replace("T", " ")}:00–${hh(h, 2)} UTC · trading closes ${String((+h.slice(11) + 23) % 24).padStart(2, "0")}:59`}
+            />
+            <p className="text-[10px] text-muted font-mono mt-[4px]">
+              Read once, within 2 minutes after the hour. Trading closes a minute before. If nobody resolves it in those 2 minutes, only the fallback resolver can, a day later.
+            </p>
           </Field>
         )}
 
@@ -211,7 +227,9 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
             ? `${f.fields.coin} now: ${Number(f.mid).toFixed(4)} (Hyperliquid mid). `
             : t === HL_FUNDING && f.funding?.[f.fields.coin]
               ? `${f.fields.coin} funding now: ${f.funding[f.fields.coin]} per hour (Hyperliquid, the next payment so far). `
-              : ""}
+              : isOi && f.openInterest?.[f.fields.coin]
+                ? `${f.fields.coin} open interest now: ${Number(f.openInterest[f.fields.coin]).toLocaleString("en-US")} ${f.fields.coin} (Hyperliquid). `
+                : ""}
           In {f.info.value.unit}, at most {f.info.value.decimals} decimal{f.info.value.decimals === 1 ? "" : "s"}.
         </p>
       </Step>

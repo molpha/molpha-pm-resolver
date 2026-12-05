@@ -69,6 +69,11 @@ pub mod molpha_resolver {
         instructions::fallback_resolve(ctx, side)
     }
 
+    /// Anyone: move a binding created before `observe_before` to the current layout (no window).
+    pub fn migrate_binding(ctx: Context<MigrateBinding>) -> Result<()> {
+        instructions::migrate_binding(ctx)
+    }
+
     /// Anyone: move the creator fees the auth PDA collected to the creator's token account.
     pub fn claim_creator_fees(ctx: Context<ClaimCreatorFees>) -> Result<()> {
         instructions::claim_creator_fees(ctx)

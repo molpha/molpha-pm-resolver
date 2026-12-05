@@ -20,6 +20,9 @@ pub struct InitBindingArgs {
     pub rule_threshold: [u8; 32],
     pub min_signatures: u8,
     pub observe_after: i64,
+    /// Latest round time accepted (inclusive), or 0 for no closing window. When set, at least
+    /// `MIN_WINDOW_SECS` and at most `MAX_WINDOW_SECS` after `observe_after`.
+    pub observe_before: i64,
     /// Required: pm-AMM standalone markets have no void, so a market whose source stops answering
     /// would otherwise lock its funds for good.
     pub fallback_resolver: Pubkey,
@@ -90,6 +93,12 @@ pub(crate) fn check_terms(args: &InitBindingArgs, market: &UncheckedAccount) -> 
         ResolverError::ObserveTooEarly
     );
     require!(
+        args.observe_before == 0
+            || (args.observe_before >= args.observe_after.saturating_add(MIN_WINDOW_SECS)
+                && args.observe_before <= args.observe_after.saturating_add(MAX_WINDOW_SECS)),
+        ResolverError::BadWindow
+    );
+    require!(
         args.min_signatures >= MIN_SIGNATURES_FLOOR,
         ResolverError::MinSignaturesTooLow
     );
@@ -137,6 +146,7 @@ pub(crate) fn fill_binding(
     binding.status = status;
     binding.bump = bump;
     binding.auth_bump = auth_bump;
+    binding.observe_before = args.observe_before;
     binding.void_values = args.void_values;
     binding.source_preimage = args.source_preimage;
 }

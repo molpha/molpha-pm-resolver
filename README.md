@@ -14,23 +14,36 @@ corrections in the implementation plan).
 
 | Instruction | Signer | Does |
 | --- | --- | --- |
-| `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, its whole preimage (≤ 2 KiB, `keccak256 == source_id`), rule, `min_signatures` (≥ 2), `observe_after`, a required fallback key with `fallback_after ≥ observe_after + 1 day`, `void_values` |
+| `init_binding` | creator | Binds a future pm-AMM `market_id` to `source_id`, its whole preimage (≤ 2 KiB, `keccak256 == source_id`), rule, `min_signatures` (≥ 2), `observe_after`, `observe_before` (0, or 30 s to 1 h after `observe_after`), a required fallback key with `fallback_after ≥ observe_after + 1 day`, `void_values` |
 | `begin_binding` | creator | `init_binding` for wallets without v1: same checks, the account sized for `preimage_len`, only the first chunk stored; status `Writing` (2) |
 | `append_preimage` | creator | Next chunk of a `Writing` binding; the last one checks `keccak256 == source_id` and makes it `Ready` |
 | `close_binding` | creator | Returns the rent of a binding whose market was never created (status `Ready` or `Writing`) |
 | `create_market` | creator | Funds the auth PDA, CPIs `initialize_market` with it signing, sweeps it to 0, creates its fee ATA |
-| `resolve` | anyone | Registry canonical + live at the clock, source, quorum floor (node signers only), `observe_after ≤ ts ≤ now+60s`, not a void value, signature, rule → CPI `resolve_market` |
+| `resolve` | anyone | Registry canonical + live at the clock, source, quorum floor (node signers only), `observe_after ≤ ts ≤ now+60s` (`ObservedTooEarly`), `ts ≤ observe_before` when it is set (`ObservedTooLate`), not a void value, signature, rule → CPI `resolve_market` |
 | `fallback_resolve` | fallback key | Only after `fallback_after`, only while unresolved |
 | `claim_creator_fees` | anyone | Auth PDA's fee balance → creator's token account |
+| `migrate_binding` | anyone (pays the extra rent) | Moves a `Ready`/`Live` binding written before `observe_before` existed to the current layout with `observe_before = 0`; refuses anything else (`NotLegacyBinding`), so it runs once per account |
 
 ## Trust assumptions the program cannot check
 
-- **Pin the source to a time.** `resolve` accepts any valid round from `observe_after` until the
-  market is resolved. A source that reads a moving value (a current price) lets a cranker request
-  rounds until one lands on the side it wants. Bind sources that read a fixed, closed data point
-  (the Hyperliquid candle source) in exact mode. `@molpha/pm-markets` builds markets from templates
-  only, and its `checkBinding` reports `pinned: false` for any market whose stored source is not
-  byte-identical to a template or whose trading outlasts the data point; agent tools refuse those.
+- **Pin the source to a time.** Without a closing window (`observe_before = 0`) `resolve` accepts
+  any valid round from `observe_after` until the market is resolved. A source that reads a moving
+  value (a current price) then lets a cranker request rounds until one lands on the side it wants.
+  There are two kinds of template:
+  - *Dated* templates (candle close, funding, CPI, FOMC, Treasury, overnight rates) read a fixed,
+    closed data point named in the source, in exact mode, and have no window.
+  - *Live* templates (`hl.openInterest@1`) read the value at round time, in tolerance mode. The source
+    has no time in it (every open-interest market on one coin shares a source id); the binding's
+    window does the pinning: `observe_after` on the hour, `observe_before` 2 minutes later, trading
+    closing a minute before the hour. A round outside the window fails `ObservedTooLate`, and since
+    the gateway stamps every round "now", a window nobody used leaves only `fallback_resolve`.
+    Inside the window rounds can differ; a cranker who buys several can pick one, which matters only
+    when the value sits within a hair of the threshold (the tolerance median and the short window
+    narrow this; it is not removed).
+
+  `@molpha/pm-markets` builds markets from templates only, and its `checkBinding` reports
+  `pinned: false` for any market whose stored source is not byte-identical to a template, whose
+  trading outlasts the data point, or whose window is not the template's; agent tools refuse those.
 - **`void_values` and `value_kind` are the creator's.** The program cannot parse the preimage, so
   it trusts that every fallback word is listed and that the kind matches `output.type`. The keeper
   warns when they do not (`bindingWarnings`); the app should derive both from the source.
@@ -112,8 +125,8 @@ cd sdk && pnpm install && pnpm test
 ## Keeper
 
 `keeper/` (TypeScript, pnpm) resolves live markets permissionlessly: it lists `Binding`s, waits for
-`observe_after`, reads the bound source back from the on-chain preimage, previews it for free, pays
-one x402 round, and submits `resolve` after a clean simulation. See `keeper/README.md`.
+`observe_after`, reads the bound source back from the on-chain preimage, previews it for free (not
+inside a closing window, where it pays at once and wakes at the window's start), pays one x402 round, and submits `resolve` after a clean simulation. See `keeper/README.md`.
 
 ## MCP server: `@molpha/resolver-mcp`
 

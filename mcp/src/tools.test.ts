@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { web3 } from "@anchor-lang/core";
 import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, TEMPLATE_IDS, toBase64 } from "@molpha/pm-markets";
-import { resetCounters } from "./markets.js";
+import { notResolvable, resetCounters, windowClosed } from "./markets.js";
 import { harness, marketFixture, MINT, NOW, stubFetch, type Harness } from "./test-helpers.js";
 import { parseClosesAt, specFor, TOOL_NAMES } from "./tools.js";
 
@@ -55,7 +55,7 @@ describe("market specs come from template parameters only", () => {
     const spec = specFor({ coin: "SOL", interval: "1h", op: "gt", threshold: "67.16" }, owner.publicKey, MINT, now);
     assert.equal(spec.endTs, nextCandleStart("1h", now * 1000) / 1000 + 3600);
     assert.ok(spec.endTs - now >= 600);
-    assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [] }).pinned, true);
+    assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [], observeAfter: spec.observeAfter!, observeBefore: 0 }).pinned, true);
     assert.ok(spec.fallbackResolver.equals(owner.publicKey));
   });
 
@@ -365,4 +365,46 @@ describe("resolve_market", () => {
 
 test("NOW is on the hour, so fixtures are stable", () => {
   assert.equal(NOW % 3600, 0);
+});
+
+describe("live markets (closing window)", () => {
+  const hour = new Date((Math.floor(NOW / 3600) + 3) * 3600 * 1000).toISOString().slice(0, 13);
+  const oiArgs = { template: "hl.openInterest@1" as const, coin: "BTC", hour, op: "gt" as const, threshold: "30000" };
+
+  test("specFor reads at the hour, closes trading a minute before, and gives a 2-minute window", () => {
+    const spec = specFor(oiArgs, owner.publicKey, MINT, NOW);
+    const at = Date.parse(`${hour}:00:00Z`) / 1000;
+    assert.equal(spec.endTs, at - 60);
+    assert.equal(spec.observeAfter, at);
+    assert.equal(spec.observeBefore, at + 120);
+    const pin = checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [], observeAfter: at, observeBefore: at + 120 });
+    assert.equal(pin.pinned, true, pin.issues.join("; "));
+    assert.equal(checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: "int256", voidValues: [], observeAfter: at, observeBefore: 0 }).pinned, false);
+  });
+
+  test("preview_market shows resolvableUntil; a market on the same coin at another hour is not a duplicate", async () => {
+    const spec = specFor(oiArgs, owner.publicKey, MINT, NOW);
+    const base = marketFixture(owner.publicKey, { pinned: true }).summary;
+    const sameSource = { ...base, sourceId: `0x${Buffer.from(spec.source.id).toString("hex")}`, ruleOp: "gt" as const, threshold: "30000" };
+    h.markets = [{ ...sameSource, observeAfter: spec.observeAfter! + 3600, observeBefore: spec.observeBefore! + 3600 }];
+    const other = await h.call("preview_market", oiArgs);
+    assert.equal(other.ok, true, JSON.stringify(other.value));
+    assert.equal(other.value.resolvableUntil, new Date(spec.observeBefore! * 1000).toISOString());
+    assert.deepEqual(other.value.duplicates, [], "another hour is another market");
+    h.markets = [{ ...sameSource, observeAfter: spec.observeAfter!, observeBefore: spec.observeBefore! }];
+    const same = await h.call("preview_market", oiArgs);
+    assert.equal((same.value.duplicates as unknown[]).length, 1);
+    assert.equal(h.rec.sent.length, 0);
+  });
+
+  test("after the window only the fallback can settle: notResolvable names it, windowClosed is true", () => {
+    const m = marketFixture(owner.publicKey, { pinned: true });
+    const closedAt = NOW - 10;
+    const live = { ...m, summary: { ...m.summary, observeAfter: closedAt - 120, observeBefore: closedAt } };
+    assert.equal(windowClosed(live, NOW), true);
+    assert.match(notResolvable(live, NOW)!, /closing window ended at .* only the fallback resolver/);
+    assert.equal(windowClosed(live, closedAt), false, "the last second still counts");
+    assert.equal(notResolvable(live, closedAt), null);
+    assert.equal(windowClosed({ ...live, summary: { ...live.summary, observeBefore: 0 } }, NOW), false, "0 = no window");
+  });
 });

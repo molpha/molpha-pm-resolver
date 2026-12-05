@@ -16,10 +16,10 @@ export function boundSource(b: Pick<BindingView, "preimage" | "sourceId">): Pars
 /**
  * Binding fields the creator typed that the program cannot check against the preimage: the value kind
  * must match the source's output type, every fallback word must be a void value (or a fallback round
- * resolves as if it were data), and the source should be exact mode (a tolerance median can differ from
- * round to round, so a cranker could shop for a side).
+ * resolves as if it were data), and the source should be exact mode unless the binding has a closing
+ * window (a tolerance median can differ from round to round, so a cranker could shop for a side).
  */
-export function bindingWarnings(b: Pick<BindingView, "valueKind" | "voidValues">, src: ParsedSource): string[] {
+export function bindingWarnings(b: Pick<BindingView, "valueKind" | "voidValues" | "observeBefore">, src: ParsedSource): string[] {
   const out: string[] = [];
   const type = src.doc.output.type;
   const kind = type === "int256" ? "int256" : type === "uint256" ? "uint256" : "word";
@@ -27,7 +27,8 @@ export function bindingWarnings(b: Pick<BindingView, "valueKind" | "voidValues">
   const voids = new Set(b.voidValues.map((v) => bytesToHex(v)));
   const missing = fallbackWords(src).filter((w) => !voids.has(w.replace(/^0x/, "")));
   if (missing.length > 0) out.push(`fallback words not in void_values: ${missing.join(", ")}`);
-  if (src.doc.aggregation) out.push(`source is ${src.doc.aggregation.mode} mode, not exact`);
+  // A tolerance median can differ from round to round: fine inside a closing window, not without one.
+  if (src.doc.aggregation && !b.observeBefore) out.push(`source is ${src.doc.aggregation.mode} mode with no closing window`);
   return out;
 }
 

@@ -13,6 +13,7 @@ import {
   checkThreshold,
   describeParams,
   HL_CANDLE_CLOSE,
+  HL_OPEN_INTEREST,
   HL_INTERVAL_MS,
   MARKET_INTERVALS,
   maxHorizonSecs,
@@ -68,12 +69,25 @@ export function defaultMarketName(i: Pick<HlCandleMarketInput, "coin" | "interva
   return `${i.coin} ${i.interval} close ${RULE_LABEL[i.op]} ${i.threshold}?`.slice(0, 64);
 }
 
-/** "CPI YoY, Nov 2026 above 2.8?" and the like, cut to the program's 64 bytes. */
+
+/** `desc` + `tail` in at most 64 bytes (pm-AMM's name): the description is shortened, never the rule or threshold. */
+function fitName(desc: string, tail: string): string {
+  const bytes = (x: string) => new TextEncoder().encode(x).length;
+  if (bytes(desc + tail) <= 64) return desc + tail;
+  while (desc && bytes(`${desc}…${tail}`) > 64) desc = desc.slice(0, -1);
+  return `${desc.trimEnd()}…${tail}`;
+}
+
+/** The name's description and rule; a live template puts its hour after the threshold. */
+function nameParts(p: TemplateParams, op: RuleOp, threshold: string): [string, string] {
+  if (p.template === HL_OPEN_INTEREST) return [`${p.coin} open interest`, ` ${RULE_LABEL[op]} ${threshold} at ${p.hour.replace("T", " ")}:00 UTC?`];
+  return [describeParams(p), ` ${RULE_LABEL[op]} ${threshold}?`];
+}
+
+/** "CPI YoY, Nov 2026 above 2.8?" and the like, within the program's 64 bytes. */
 export function defaultNameFor(p: TemplateParams, op: RuleOp, threshold: string): string {
   if (p.template === HL_CANDLE_CLOSE) return defaultMarketName({ coin: p.coin, interval: p.interval as MarketInterval, op, threshold });
-  let name = `${describeParams(p)} ${RULE_LABEL[op]} ${threshold}?`;
-  while (new TextEncoder().encode(name).length > 64) name = name.slice(0, -1);
-  return name;
+  return fitName(...nameParts(p, op, threshold));
 }
 
 export function randomMarketId(): bigint {
@@ -139,6 +153,8 @@ export function templateMarketSpec(i: TemplateMarketInput, nowSecs: number): Mar
     marketId: i.marketId ?? randomMarketId(),
     endTs,
     observeAfter,
+    // Live templates read the value at round time: only rounds in this window count.
+    observeBefore: times.windowSecs ? observeAfter + times.windowSecs : 0,
     fallbackAfter: observeAfter + times.fallbackDelaySecs,
     source: buildSource(params),
     ruleOp: i.op,

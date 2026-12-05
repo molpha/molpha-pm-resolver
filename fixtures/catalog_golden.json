@@ -132,6 +132,48 @@
    },
    "sourceId": "c0cc8009ee3ca46f64d1b01e4e8ae6f806c702b33fa8ec34e87d8f225de288b9",
    "canonical": "{\"aggregation\":null,\"assert\":[{\"args\":[{\"ref\":\"r.n\"},{\"const\":\"1\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.type\"},{\"str\":\"EFFR\"}],\"op\":\"eq\"},{\"args\":[{\"ref\":\"r.date\"},{\"str\":\"2026-12-03\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"date\":{\"path\":\"$.refRates[0].effectiveDate\"},\"n\":{\"path\":\"$.refRates.length()\"},\"type\":{\"path\":\"$.refRates[0].type\"},\"value\":{\"path\":\"$.refRates[0].percentRate\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2026-12-03&endDate=2026-12-03\"}}},\"output\":{\"decimals\":\"5\",\"type\":\"int256\"},\"transform\":{\"ref\":\"r.value\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "perp.hyperliquid.openInterest@1",
+   "catalogParams": {
+    "coin": "BTC",
+    "dex": "core"
+   },
+   "params": {
+    "template": "hl.openInterest@1",
+    "coin": "BTC",
+    "hour": "2026-12-10T18"
+   },
+   "sourceId": "a7988a068f36a2427a785c0224ab1e204cc208b294c908be4e584e2978d21830",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"25\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[{\"args\":[{\"ref\":\"r.name\"},{\"str\":\"BTC\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"name\":{\"path\":\"$[0].universe[0].name\"},\"openInterest\":{\"path\":\"$[1][0].openInterest\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"metaAndAssetCtxs\\\"}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.openInterest\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "perp.hyperliquid.openInterest@1",
+   "catalogParams": {
+    "coin": "ETH",
+    "dex": "core"
+   },
+   "params": {
+    "template": "hl.openInterest@1",
+    "coin": "ETH",
+    "hour": "2026-12-10T18"
+   },
+   "sourceId": "2856bf172fc72810732b563746100a5a9e8088b279f6bd860017c0306eab0149",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"25\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[{\"args\":[{\"ref\":\"r.name\"},{\"str\":\"ETH\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"name\":{\"path\":\"$[0].universe[1].name\"},\"openInterest\":{\"path\":\"$[1][1].openInterest\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"metaAndAssetCtxs\\\"}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.openInterest\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
+  },
+  {
+   "catalog": "perp.hyperliquid.openInterest@1",
+   "catalogParams": {
+    "coin": "SOL",
+    "dex": "core"
+   },
+   "params": {
+    "template": "hl.openInterest@1",
+    "coin": "SOL",
+    "hour": "2026-12-10T18"
+   },
+   "sourceId": "251802578f2fa791a1299def8ee0cc273b46acad49b96e5b7e886c5819d9b0a1",
+   "canonical": "{\"aggregation\":{\"maxAgeMs\":\"10000\",\"maxDeviationBps\":\"25\",\"mode\":\"tolerance\",\"rule\":\"median\"},\"assert\":[{\"args\":[{\"ref\":\"r.name\"},{\"str\":\"SOL\"}],\"op\":\"eq\"}],\"inputs\":{\"r\":{\"decode\":{\"fields\":{\"name\":{\"path\":\"$[0].universe[5].name\"},\"openInterest\":{\"path\":\"$[1][5].openInterest\"}},\"format\":\"json\"},\"kind\":\"http\",\"read\":{\"body\":{\"contentType\":\"application/json\",\"text\":\"{\\\"type\\\":\\\"metaAndAssetCtxs\\\"}\"},\"headers\":{},\"method\":\"POST\",\"url\":\"https://api.hyperliquid.xyz/info\"}}},\"output\":{\"decimals\":\"18\",\"type\":\"int256\"},\"transform\":{\"args\":[{\"ref\":\"r.openInterest\"}],\"mode\":\"dec\",\"op\":\"num\"},\"v\":\"1\"}"
   }
  ]
 }

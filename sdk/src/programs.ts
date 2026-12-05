@@ -4,7 +4,7 @@
  * `idl.test.ts` checks the resolver copy against `target/idl` when a build is present.
  */
 import { AnchorProvider, BorshAccountsCoder, Program, Wallet, web3, type Idl } from "@anchor-lang/core";
-import { getBase58Decoder } from "@solana/kit";
+import { getBase58Decoder, getBase58Encoder } from "@solana/kit";
 import molphaIdl from "./idl/molpha.json" with { type: "json" };
 import resolverIdl from "./idl/molpha_resolver.json" with { type: "json" };
 import pmAmmIdl from "./idl/pm_amm.json" with { type: "json" };
@@ -54,6 +54,8 @@ export type BindingStatus = "ready" | "live" | "writing";
 export const BINDING_SOURCE_ID_OFFSET = 72;
 export const BINDING_STATUS_OFFSET = 203;
 export const BINDING_STATUS_LIVE = 1; // BindingStatus: Ready = 0, Live = 1, Writing = 2 (begin_binding)
+/** Fixed bytes before the vectors in the layout without `observe_before` (where that field now sits). */
+export const BINDING_LEGACY_PREFIX = BINDING_STATUS_OFFSET + 3;
 
 export interface BindingView {
   address: web3.PublicKey;
@@ -67,9 +69,13 @@ export interface BindingView {
   ruleThreshold: Uint8Array;
   minSignatures: number;
   observeAfter: number;
+  /** Latest round time accepted (inclusive, unix s); 0 = no closing window. */
+  observeBefore: number;
   fallbackResolver: web3.PublicKey | null;
   fallbackAfter: number;
   status: BindingStatus;
+  /** Still in the layout before `observe_before`: the program reads it only after `migrate_binding`. */
+  legacy: boolean;
   voidValues: Uint8Array[];
   preimage: Uint8Array;
 }
@@ -78,7 +84,32 @@ const variant = <T extends string>(e: unknown): T => Object.keys(e as object)[0]
 const bytes = (v: unknown) => Uint8Array.from(v as number[]);
 const int = (v: { toString(): string }) => Number(v.toString());
 
+/** End of the two vectors when `prefix` fixed bytes precede them, or null if they do not parse. */
+function vectorsEnd(data: Uint8Array, prefix: number): number | null {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (prefix + 4 > data.length) return null;
+  const at = prefix + 4 + view.getUint32(prefix, true) * 32;
+  if (at + 4 > data.length) return null;
+  return at + 4 + view.getUint32(at, true);
+}
+
+/**
+ * The account's length if it is a `Ready`/`Live` binding in the layout before `observe_before` that
+ * fills its account exactly and does not also read as a current one (the program's `legacy_len`).
+ */
+export function legacyBindingLen(data: Uint8Array): number | null {
+  const disc = resolverCoder.memcmp("Binding");
+  const want = getBase58Encoder().encode(disc.bytes as string);
+  if (data.length < BINDING_LEGACY_PREFIX || want.some((b, i) => data[i] !== b)) return null;
+  if (data[BINDING_STATUS_OFFSET]! > 1) return null;
+  const old = vectorsEnd(data, BINDING_LEGACY_PREFIX);
+  return old === data.length && vectorsEnd(data, BINDING_LEGACY_PREFIX + 8) !== data.length ? old : null;
+}
+
 export function decodeBinding(address: web3.PublicKey, data: Buffer): BindingView {
+  // An account `migrate_binding` has not moved yet reads as the same binding with no window.
+  const legacy = legacyBindingLen(data) !== null;
+  if (legacy) data = Buffer.concat([data.subarray(0, BINDING_LEGACY_PREFIX), Buffer.alloc(8), data.subarray(BINDING_LEGACY_PREFIX)]);
   // A standalone Anchor 1.2 coder keeps the IDL's snake_case names (only `Program` camelCases them).
   const b = resolverCoder.decode("Binding", data) as Record<string, any>;
   const fallback = b.fallback_resolver as web3.PublicKey;
@@ -94,12 +125,21 @@ export function decodeBinding(address: web3.PublicKey, data: Buffer): BindingVie
     ruleThreshold: bytes(b.rule_threshold),
     minSignatures: b.min_signatures,
     observeAfter: int(b.observe_after),
+    observeBefore: int(b.observe_before),
     fallbackResolver: fallback.equals(web3.PublicKey.default) ? null : fallback,
     fallbackAfter: int(b.fallback_after),
     status: variant(b.status),
+    legacy,
     voidValues: (b.void_values as number[][]).map(bytes),
     preimage: Uint8Array.from(b.source_preimage as Buffer),
   };
+}
+
+/** Every `Binding` the program owns, in any status and either layout. */
+export async function listAllBindings(connection: web3.Connection, resolver: web3.PublicKey): Promise<BindingView[]> {
+  const disc = resolverCoder.memcmp("Binding");
+  const accounts = await connection.getProgramAccounts(resolver, { filters: [{ memcmp: { offset: disc.offset!, bytes: disc.bytes! } }] });
+  return accounts.map((a) => decodeBinding(a.pubkey, a.account.data));
 }
 
 /** Every `Binding` whose market is live (created, so pm-AMM knows our PDA as its authority). */

@@ -169,6 +169,7 @@ pub fn create_market(ctx: Context<CreateMarket>, args: CreateMarketArgs) -> Resu
         source_id: binding.source_id,
         end_ts: binding.end_ts,
         observe_after: binding.observe_after,
+        observe_before: binding.observe_before,
     });
     Ok(())
 }

@@ -22,18 +22,20 @@ test("every template's next data point can open now and is labelled", () => {
 
 test("every example's fields open now and its threshold fits the template", () => {
   for (const t of TEMPLATES) {
-    const m = exampleMarket(t.id, now, { mids: { SOL: "63.27" } })!;
+    const m = exampleMarket(t.id, now, { mids: { SOL: "63.27" }, openInterest: { BTC: "31234.56" } })!;
     assert.equal(m.params.template, t.id);
     checkOpenable(m.params, now);
     checkThreshold(t.id, m.threshold);
   }
   // Without a live price the candle example leaves the threshold to the form.
   assert.equal(exampleMarket("hl.candle.close@1", now)!.threshold, "");
+  assert.equal(exampleMarket("hl.openInterest@1", now)!.threshold, "");
 });
 
 test("examples use the live mid when there is one", () => {
   assert.match(exampleQuestion("hl.candle.close@1", now, { mids: { SOL: "63.27" } })!, /above 63\.5 at 11:00 UTC/);
   assert.match(exampleQuestion("hl.candle.close@1", now)!, /higher than now/);
+  assert.match(exampleQuestion("hl.openInterest@1", now, { openInterest: { BTC: "31234.56" } })!, /BTC open interest on Hyperliquid be above 31,000 BTC at \d\d:00 UTC/);
 });
 
 test("quick replies come from the calendar and only for dated templates", () => {

@@ -141,7 +141,16 @@ export function notResolvable(m: LoadedMarket, nowSecs: number): string | null {
   if (nowSecs < m.summary.observeAfter) {
     return `a round must be signed at or after ${iso(m.summary.observeAfter)} (observe_after); it is ${iso(nowSecs)}`;
   }
+  if (windowClosed(m, nowSecs)) {
+    const fb = m.summary.fallbackResolver ? `the fallback resolver ${m.summary.fallbackResolver} may settle it from ${iso(m.summary.fallbackAfter)}` : "no fallback resolver is set";
+    return `its closing window ended at ${iso(m.summary.observeBefore)} (observe_before) with no round submitted; only ${fb}`;
+  }
   return null;
+}
+
+/** True when the market has a closing window and it has passed unresolved: no round can settle it now. */
+export function windowClosed(m: LoadedMarket, nowSecs: number): boolean {
+  return !m.summary.resolved && m.summary.observeBefore > 0 && nowSecs > m.summary.observeBefore;
 }
 
 /** `resolve`'s own checks on a signed round; refuses before anything is sent or paid twice. */

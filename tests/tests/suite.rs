@@ -345,6 +345,159 @@ fn only_the_fallback_key_can_fallback_even_much_later() {
     expect_resolver_err(l.env.send(&[ix], &[&k]), E::NotFallbackResolver);
 }
 
+// ---------- closing window ----------
+
+/// The ECB market with a window ending `before_minus_round` seconds after the real round, and a
+/// fallback key the test holds.
+fn windowed_market(before_minus_round: i64, fallback: Pubkey) -> Live {
+    live_market(|a| {
+        // The round is 540 s after observe_after (see `live_market`).
+        a.observe_before = a.observe_after + 540 + before_minus_round;
+        a.fallback_resolver = fallback;
+    })
+}
+
+#[test]
+fn resolves_inside_the_window_including_its_last_second() {
+    let mut l = windowed_market(0, FALLBACK_KEY);
+    assert_eq!(
+        l.env.binding(&pdas(l.market_id).binding).observe_before,
+        round_secs(&l.att)
+    );
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    l.env.ok(&[ix], &[&c]);
+    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+}
+
+#[test]
+fn rejects_a_round_after_the_window_and_only_the_fallback_settles() {
+    let fb = Keypair::new();
+    let mut l = windowed_market(-1, fb.pubkey());
+    l.env.svm.airdrop(&fb.pubkey(), SOL).unwrap();
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    expect_resolver_err(
+        l.env.send(std::slice::from_ref(&ix), &[&c]),
+        E::ObservedTooLate,
+    );
+    // Submitting later changes nothing: the round's own time is outside the window.
+    let fallback_after = l.env.binding(&pdas(l.market_id).binding).fallback_after;
+    l.env.set_time(fallback_after);
+    expect_resolver_err(l.env.send(&[ix], &[&c]), E::ObservedTooLate);
+    l.env.ok(
+        &[ix_fallback_resolve(&fb.pubkey(), l.market_id, OutcomeSide::Yes)],
+        &[&fb],
+    );
+    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+}
+
+#[test]
+fn init_checks_the_window_bounds() {
+    init_err(|a| a.observe_before = a.observe_after + 29, E::BadWindow);
+    init_err(|a| a.observe_before = a.observe_after + 3_601, E::BadWindow);
+    init_err(|a| a.observe_before = a.observe_after - 1, E::BadWindow);
+    init_err(|a| a.observe_before = 1, E::BadWindow);
+    for w in [30, 3_600] {
+        let mut env = Env::new();
+        let creator = env.funded(10);
+        let now = env.now();
+        let mut args = ecb_binding_args(9, now, int256(10_000));
+        args.observe_before = args.observe_after + w;
+        env.ok(&[ix_init_binding(&creator.pubkey(), 9, args)], &[&creator]);
+        assert_eq!(
+            env.binding(&pdas(9).binding).observe_before,
+            env.binding(&pdas(9).binding).observe_after + w
+        );
+    }
+}
+
+// ---------- migrate_binding ----------
+
+/// Rewrite a binding account into the layout before `observe_before` (which must be 0), with the
+/// rent that size needed, as accounts created by the previous program are.
+fn make_legacy(env: &mut Env, binding: &Pubkey) -> usize {
+    use molpha_resolver::instructions::migrate_binding::LEGACY_PREFIX;
+    let mut acc = env.account(binding).unwrap();
+    assert_eq!(&acc.data[LEGACY_PREFIX..LEGACY_PREFIX + 8], &[0; 8]);
+    acc.data.drain(LEGACY_PREFIX..LEGACY_PREFIX + 8);
+    acc.lamports = env.svm.minimum_balance_for_rent_exemption(acc.data.len());
+    let len = acc.data.len();
+    env.svm.set_account(*binding, acc).unwrap();
+    len
+}
+
+#[test]
+fn migrated_bindings_resolve_and_fall_back() {
+    // Oracle path.
+    let mut l = live_market(|_| {});
+    let b = pdas(l.market_id).binding;
+    let before = l.env.binding(&b);
+    let old_len = make_legacy(&mut l.env, &b);
+    let c = l.env.funded(1);
+    let ix = resolve_ix(&l, &c, l.att.clone());
+    expect_anchor_err(
+        l.env.send(std::slice::from_ref(&ix), &[&c]),
+        AnchorError::AccountDidNotDeserialize,
+    );
+    let payer = l.env.funded(1);
+    l.env
+        .ok(&[ix_migrate_binding(&payer.pubkey(), &b)], &[&payer]);
+    let acc = l.env.account(&b).unwrap();
+    assert_eq!(acc.data.len(), old_len + 8);
+    assert!(acc.lamports >= l.env.svm.minimum_balance_for_rent_exemption(old_len + 8));
+    let after = l.env.binding(&b);
+    assert_eq!(after.observe_before, 0);
+    assert_eq!(after.source_preimage, before.source_preimage);
+    assert_eq!(after.fallback_after, before.fallback_after);
+    assert_eq!(after.status, BindingStatus::Live);
+    // Twice is refused; so is a binding that was never old.
+    expect_resolver_err(
+        l.env
+            .send(&[ix_migrate_binding(&payer.pubkey(), &b)], &[&payer]),
+        E::NotLegacyBinding,
+    );
+    l.env.ok(&[ix], &[&c]);
+    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+
+    // Fallback path.
+    let fb = Keypair::new();
+    let fb_key = fb.pubkey();
+    let mut l = live_market(|a| a.fallback_resolver = fb_key);
+    l.env.svm.airdrop(&fb_key, SOL).unwrap();
+    let b = pdas(l.market_id).binding;
+    make_legacy(&mut l.env, &b);
+    let payer = l.env.funded(1);
+    l.env
+        .ok(&[ix_migrate_binding(&payer.pubkey(), &b)], &[&payer]);
+    let fallback_after = l.env.binding(&b).fallback_after;
+    l.env.set_time(fallback_after);
+    l.env.ok(
+        &[ix_fallback_resolve(&fb_key, l.market_id, OutcomeSide::No)],
+        &[&fb],
+    );
+    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_NO);
+}
+
+#[test]
+fn migrate_refuses_accounts_it_does_not_own_or_that_are_current() {
+    let mut l = live_market(|_| {});
+    let payer = l.env.funded(1);
+    let b = pdas(l.market_id).binding;
+    expect_resolver_err(
+        l.env
+            .send(&[ix_migrate_binding(&payer.pubkey(), &b)], &[&payer]),
+        E::NotLegacyBinding,
+    );
+    // The pm-AMM market account is not ours.
+    let m = pdas(l.market_id).market;
+    expect_resolver_err(
+        l.env
+            .send(&[ix_migrate_binding(&payer.pubkey(), &m)], &[&payer]),
+        E::NotLegacyBinding,
+    );
+}
+
 // ---------- init_binding validation ----------
 
 fn init_err(edit: impl FnOnce(&mut InitBindingArgs), err: E) {
@@ -1055,6 +1208,7 @@ fn hl_one_shot_args(env: &mut Env, id: u64) -> InitBindingArgs {
         rule_threshold: int256(725_000),
         min_signatures: 3,
         observe_after: end_ts + 60,
+        observe_before: 0,
         fallback_resolver: FALLBACK_KEY,
         fallback_after: end_ts + 60 + 86_400,
         void_values: vec![],

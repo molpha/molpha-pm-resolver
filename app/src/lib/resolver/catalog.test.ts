@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { bytesToHex } from "@molpha/sdk";
 import { buildSource, recognizeSource } from "./catalog/build";
-import type { TemplateParams } from "./catalog/rules";
+import { hourSecs, type TemplateParams } from "./catalog/rules";
 
 const repo = join(import.meta.dirname, "../../../..");
 
@@ -29,6 +29,8 @@ test("each template builds the catalog's golden bytes and is recognised", () => 
     const src = buildSource(c.params);
     assert.equal(src.canonical, c.canonical);
     assert.equal(bytesToHex(src.id), c.sourceId);
-    assert.deepEqual(recognizeSource(src.bytes)?.params, c.params);
+    // A live source has no time in it: the hour comes from the binding's observe_after.
+    const live = c.params.template === "hl.openInterest@1" ? hourSecs((c.params as { hour: string }).hour) : undefined;
+    assert.deepEqual(recognizeSource(src.bytes, live)?.params, c.params);
   }
 });

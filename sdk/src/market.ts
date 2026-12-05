@@ -38,6 +38,9 @@ export const MAX_PREIMAGE_LEN = 2048;
 export const MAX_VOID_VALUES = 4;
 export const MIN_SETTLE_SECS = 60;
 export const MIN_FALLBACK_DELAY_SECS = 86_400;
+/** Closing window bounds (`observe_before - observe_after`), as in `constants.rs`. */
+export const MIN_WINDOW_SECS = 30;
+export const MAX_WINDOW_SECS = 3_600;
 /** v1 limits (SIMD-0296 / SIMD-0385). */
 export const V1_MAX_TRANSACTION_SIZE = 4096;
 /** In v1 an unset compute-unit or loaded-data limit means 0, not a default: always set both. */
@@ -93,6 +96,11 @@ export interface MarketSpec {
   minSignatures: number;
   /** Default `endTs + 60`. */
   observeAfter?: number;
+  /**
+   * Latest round time accepted, inclusive; 0 or absent = no closing window. Live sources (a value read
+   * at round time) need one: 30 s to 1 h after `observeAfter`.
+   */
+  observeBefore?: number;
   /** Required on-chain. */
   fallbackResolver: web3.PublicKey;
   /** Default `observeAfter + 1 day`. */
@@ -112,6 +120,10 @@ function initArgs(spec: MarketSpec) {
   if (valueKind === "word" && spec.ruleOp !== "eq") throw new Error("a word value only takes EQ");
   if (spec.source.bytes.length > MAX_PREIMAGE_LEN) throw new Error(`source is ${spec.source.bytes.length} bytes, the program keeps ${MAX_PREIMAGE_LEN}`);
   const observeAfter = spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS;
+  const observeBefore = spec.observeBefore ?? 0;
+  if (observeBefore !== 0 && (observeBefore < observeAfter + MIN_WINDOW_SECS || observeBefore > observeAfter + MAX_WINDOW_SECS)) {
+    throw new Error(`observeBefore must be 0 or ${MIN_WINDOW_SECS} s to ${MAX_WINDOW_SECS} s after observeAfter`);
+  }
   const fallbackAfter = spec.fallbackAfter ?? observeAfter + MIN_FALLBACK_DELAY_SECS;
   if (spec.fallbackResolver.equals(web3.PublicKey.default)) throw new Error("a fallback resolver is required");
   return {
@@ -124,6 +136,7 @@ function initArgs(spec: MarketSpec) {
     ruleThreshold: Array.from(spec.threshold),
     minSignatures: spec.minSignatures,
     observeAfter: new BN(observeAfter),
+    observeBefore: new BN(observeBefore),
     fallbackResolver: spec.fallbackResolver,
     fallbackAfter: new BN(fallbackAfter),
     voidValues: voidValues.map((v) => Array.from(v)),
@@ -154,6 +167,11 @@ export async function initBindingInstruction(program: Program, creator: web3.Pub
     .instruction();
   ix.data = encodeInstructionData(program, "initBinding", { args });
   return ix;
+}
+
+/** `migrate_binding`: move a binding created before `observe_before` to the current layout. Anyone may pay. */
+export async function migrateBindingInstruction(program: Program, payer: web3.PublicKey, binding: web3.PublicKey) {
+  return program.methods.migrateBinding!().accountsStrict({ payer, binding, systemProgram: web3.SystemProgram.programId }).instruction();
 }
 
 export async function createMarketInstruction(program: Program, creator: web3.PublicKey, spec: MarketSpec) {

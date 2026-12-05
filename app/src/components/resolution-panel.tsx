@@ -54,6 +54,12 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
     status = <Badge variant="yes" dot>Trading</Badge>;
   } else if (now < b.observeAfter) {
     status = <Badge>Closed, settling in {b.observeAfter - now}s</Badge>;
+  } else if (b.observeBefore && now > b.observeBefore) {
+    status = (
+      <span title="No attestation was submitted inside the window. Only the fallback resolver can settle this market.">
+        <Badge variant="no">Window closed: fallback {now < b.fallbackAfter ? `from ${fmtUtc(b.fallbackAfter)}` : "open"}</Badge>
+      </span>
+    );
   } else {
     status = <Badge variant="no">Waiting for a keeper</Badge>;
   }
@@ -133,6 +139,7 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
       <div>
         <MetaRow label="Trading closes" value={fmtUtc(market.endTs)} />
         <MetaRow label="Resolvable from" value={fmtUtc(b.observeAfter)} />
+        {!!b.observeBefore && <MetaRow label="Resolvable until" value={`${fmtUtc(b.observeBefore)} (then only the fallback)`} />}
         <MetaRow
           label="Fallback"
           value={b.fallbackResolver ? `${short(b.fallbackResolver)} from ${fmtUtc(b.fallbackAfter)}` : "none"}

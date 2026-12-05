@@ -7,7 +7,9 @@
  *
  * Every template reads one fixed data point, and each has a time by which trading must stop
  * (`closesAt`): the candle's close, the funding settlement, the scheduled release of a statistic,
- * the FOMC statement. Nothing in a source says when its value becomes public, so the scheduled
+ * the FOMC statement. Most name the data point inside the source (dated templates). A live template
+ * (open interest) reads the value at round time instead; its time is the binding's closing window
+ * (`windowSecs`: only a round inside `[observe_after, observe_before]` counts). Nothing in a source says when its value becomes public, so the scheduled
  * releases are calendars here. A release that is delayed only makes trading stop earlier than needed;
  * releases do not come early.
  */
@@ -117,15 +119,23 @@ export const BLS_CPI_YOY = "bls.cpiYoy@1";
 export const FED_TARGET = "fed.target@1";
 export const TREASURY_YIELD = "treasury.yield@1";
 export const OVERNIGHT_RATE = "rates.overnight@1";
+export const HL_OPEN_INTEREST = "hl.openInterest@1";
+
+/** Core perps open interest is read for, with their Hyperliquid asset index (molpha-data `catalog/perps.go`). */
+export const HL_OI_COINS = { BTC: 0, ETH: 1, SOL: 5 } as const;
+export type HlOiCoin = keyof typeof HL_OI_COINS;
+/** A live template's closing window: rounds count only within this many seconds after `observe_after`. */
+export const LIVE_WINDOW_SECS = 120;
 
 /** Template ids, versioned: a change to what a template builds is a new id. */
-export const TEMPLATE_IDS = [HL_CANDLE_CLOSE, HL_FUNDING, BLS_VALUE, BLS_CPI_YOY, FED_TARGET, TREASURY_YIELD, OVERNIGHT_RATE] as const;
+export const TEMPLATE_IDS = [HL_CANDLE_CLOSE, HL_FUNDING, HL_OPEN_INTEREST, BLS_VALUE, BLS_CPI_YOY, FED_TARGET, TREASURY_YIELD, OVERNIGHT_RATE] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 /** The parameters of one data point, with the template that reads it. */
 export type TemplateParams =
   | { template: typeof HL_CANDLE_CLOSE; coin: string; interval: HlInterval; candleStartMs: number }
   | { template: typeof HL_FUNDING; coin: string; hour: string }
+  | { template: typeof HL_OPEN_INTEREST; coin: HlOiCoin; hour: string }
   | { template: typeof BLS_VALUE; series: BlsSeries; month: string }
   | { template: typeof BLS_CPI_YOY; month: string }
   | { template: typeof FED_TARGET; meeting: string; bound: "upper" | "lower" }
@@ -166,6 +176,18 @@ export const TEMPLATES: readonly TemplateInfo[] = [
     params: [
       { name: "coin", description: "Hyperliquid perp name, e.g. BTC, ETH, SOL." },
       { name: "hour", description: "The UTC hour the funding settles at, YYYY-MM-DDTHH: 2026-12-10T00 is the payment at 00:00 for 23:00-00:00." },
+    ],
+  },
+  {
+    id: HL_OPEN_INTEREST,
+    family: "crypto",
+    title: "Hyperliquid open interest",
+    description:
+      "The open interest of one Hyperliquid perp, in units of the coin, read at the top of one UTC hour: a live value, so only a round signed within 2 minutes after that hour settles the market (the median of the nodes' reads). Trading closes a minute before the hour. If nobody resolves within the 2 minutes, the fallback resolver settles it a day later.",
+    value: { type: "int256", decimals: 18, unit: "coins" },
+    params: [
+      { name: "coin", description: "BTC, ETH or SOL.", values: Object.keys(HL_OI_COINS) },
+      { name: "hour", description: "The UTC hour the value is read at, YYYY-MM-DDTHH: 2026-12-10T18 reads it between 18:00:00 and 18:02:00." },
     ],
   },
   {
@@ -250,6 +272,15 @@ function month(raw: Record<string, unknown>, calendar: Readonly<Record<string, s
   }
   return v;
 }
+function utcHour(raw: Record<string, unknown>): string {
+  const hour = str(raw, "hour");
+  const m = HOUR.exec(hour);
+  if (!m || +m[4]! > 23) throw new Error(`hour ${JSON.stringify(hour)} is not a UTC hour (YYYY-MM-DDTHH)`);
+  dateMs(hour.slice(0, 10));
+  return hour;
+}
+/** Unix seconds of a `YYYY-MM-DDTHH` hour. */
+export const hourSecs = (hour: string) => dateMs(hour.slice(0, 10)) / 1000 + Number(hour.slice(11)) * 3600;
 function weekday(raw: Record<string, unknown>): string {
   const v = str(raw, "date");
   dateMs(v);
@@ -275,12 +306,10 @@ export function normalizeParams(raw: Record<string, unknown>): TemplateParams {
     case HL_FUNDING: {
       const coin = str(raw, "coin");
       if (!HL_COIN.test(coin)) throw new Error(`coin ${JSON.stringify(coin)} is not a Hyperliquid perp name`);
-      const hour = str(raw, "hour");
-      const m = HOUR.exec(hour);
-      if (!m || +m[4]! > 23) throw new Error(`hour ${JSON.stringify(hour)} is not a UTC hour (YYYY-MM-DDTHH)`);
-      dateMs(hour.slice(0, 10));
-      return { template: HL_FUNDING, coin, hour };
+      return { template: HL_FUNDING, coin, hour: utcHour(raw) };
     }
+    case HL_OPEN_INTEREST:
+      return { template: HL_OPEN_INTEREST, coin: oneOf(raw, "coin", Object.keys(HL_OI_COINS) as HlOiCoin[]), hour: utcHour(raw) };
     case BLS_VALUE: {
       const series = oneOf(raw, "series", Object.keys(BLS_SERIES) as BlsSeries[]);
       return { template: BLS_VALUE, series, month: month(raw, CPI_RELEASES) };
@@ -311,6 +340,8 @@ export interface DataPointTimes {
   readyAt: number;
   /** How long after `observe_after` the fallback resolver may act: room for a late or retried publication. */
   fallbackDelaySecs: number;
+  /** Live templates only: rounds count up to this long after `observe_after` (the binding's `observe_before`). */
+  windowSecs?: number;
 }
 
 const DAY = 86_400;
@@ -324,8 +355,14 @@ export function dataPointTimes(p: TemplateParams): DataPointTimes {
     case HL_FUNDING: {
       // Hyperliquid stamps each payment at the top of the hour it settles (a few ms after it), for the
       // hour before; the source reads the row stamped in `hour`, so trading stops when that payment is made.
-      const closesAt = dateMs(p.hour.slice(0, 10)) / 1000 + Number(p.hour.slice(11)) * 3600;
+      const closesAt = hourSecs(p.hour);
       return { closesAt, readyAt: closesAt + 120, fallbackDelaySecs: DAY };
+    }
+    case HL_OPEN_INTEREST: {
+      // A live value: read at the hour, within the window; trading stops the minute before (the
+      // program wants observe_after at least 60 s after end_ts).
+      const at = hourSecs(p.hour);
+      return { closesAt: at - 60, readyAt: at, fallbackDelaySecs: DAY, windowSecs: LIVE_WINDOW_SECS };
     }
     case BLS_VALUE:
     case BLS_CPI_YOY: {
@@ -362,6 +399,9 @@ export function latestPublished(p: TemplateParams, nowSecs: number): TemplatePar
       if (!ready({ ...p, hour: at(ms) })) ms -= 3_600_000;
       return { ...p, hour: at(ms) };
     }
+    case HL_OPEN_INTEREST:
+      // The source names no time: previewing it reads the value now.
+      return p;
     case BLS_VALUE:
     case BLS_CPI_YOY: {
       const months = Object.keys(CPI_RELEASES).filter((m) => ready({ ...p, month: m }));
@@ -390,6 +430,8 @@ export function describeParams(p: TemplateParams): string {
       return `${p.coin} ${p.interval} close, ${new Date(p.candleStartMs + HL_INTERVAL_MS[p.interval]).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     case HL_FUNDING:
       return `${p.coin} funding paid ${p.hour.replace("T", " ")}:00 UTC`;
+    case HL_OPEN_INTEREST:
+      return `${p.coin} open interest on Hyperliquid at ${p.hour.replace("T", " ")}:00 UTC`;
     case BLS_VALUE:
       return `CPI-U index, ${monthLabel(p.month)}`;
     case BLS_CPI_YOY:
@@ -415,7 +457,7 @@ export function checkThreshold(id: TemplateId, threshold: string): string {
 export const MIN_LEAD_SECS = 600;
 
 /** Furthest close a market may have: Hyperliquid keeps ~5000 candles; the calendars bound the others. */
-export const maxHorizonSecs = (id: TemplateId) => (id === HL_CANDLE_CLOSE || id === HL_FUNDING ? 30 : 400) * DAY;
+export const maxHorizonSecs = (id: TemplateId) => (id === HL_CANDLE_CLOSE || id === HL_FUNDING || id === HL_OPEN_INTEREST ? 30 : 400) * DAY;
 
 /** The data point's times, or a message a caller can act on when a market on it cannot open now. */
 export function checkOpenable(p: TemplateParams, nowSecs: number): DataPointTimes {

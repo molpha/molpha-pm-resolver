@@ -23,12 +23,25 @@ export interface MarketCheck {
 }
 
 /** Whether a market's binding settles on a fixed, time-pinned data point. Reads nothing. */
-export function checkBinding(b: Pick<BindingView, "preimage" | "endTs" | "valueKind" | "voidValues">): MarketCheck {
-  const match = recognizeSource(b.preimage);
+export function checkBinding(b: Pick<BindingView, "preimage" | "endTs" | "valueKind" | "voidValues" | "observeAfter" | "observeBefore">): MarketCheck {
+  const match = recognizeSource(b.preimage, b.observeAfter);
   if (!match) {
     return { match, pinned: false, issues: ["the source is not built from a known template, so nothing shows it is pinned to a time"] };
   }
   const issues: string[] = [];
+  if (match.windowSecs) {
+    // Live: the binding's window is what pins the value to a time.
+    if (b.observeAfter !== match.readyAt) issues.push(`rounds count from ${b.observeAfter}, not from ${match.readyAt}, the hour the template reads`);
+    if (b.observeBefore !== b.observeAfter + match.windowSecs) {
+      issues.push(
+        b.observeBefore === 0
+          ? "the source reads a live value and the binding has no closing window: any later round settles it"
+          : `the closing window is ${b.observeBefore - b.observeAfter} s, the template's is ${match.windowSecs} s`,
+      );
+    }
+  } else if (b.observeBefore !== 0) {
+    issues.push("the binding has a closing window the template does not use");
+  }
   if (b.endTs > match.closesAt) {
     issues.push(`trading closes at ${b.endTs}, after ${match.closesAt}, when the data point is fixed or published: the outcome is known while trading is open`);
   }

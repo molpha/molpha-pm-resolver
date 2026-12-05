@@ -45,6 +45,7 @@ export type Outcome =
   | "resolved"
   | "already-resolved"
   | "waiting"
+  | "window-closed"
   | "skipped"
   | "preview-failed"
   | "would-pay"
@@ -113,9 +114,18 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
     o.log(`${tag}: market authority is not our PDA`);
     return "skipped";
   }
+  if (b.legacy) {
+    o.log(`${tag}: binding predates observe_before; run \`pnpm migrate\` before the program reads it`);
+    return "skipped";
+  }
   if (nowSecs < b.observeAfter) {
     o.log(`${tag}: waiting ${b.observeAfter - nowSecs} s for observe_after`);
     return "waiting";
+  }
+  const closed = windowClosed(b, nowSecs);
+  if (closed) {
+    o.log(`${tag}: ${closed}`);
+    return "window-closed";
   }
   const st = state.get(key);
   let att = st.attestation;
@@ -134,14 +144,19 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
     }
     const src = boundSource(b);
     for (const w of bindingWarnings(b, src)) o.log(`${tag}: warning: ${w}`);
-    const pv = await previewBoundSource(c.cfg.gatewayUrl, b);
-    if (!pv.ok) {
-      o.log(`${tag}: ${pv.reason}`);
-      state.update(key, { lastError: pv.reason });
-      return "preview-failed";
+    const match = recognizeSource(b.preimage, b.observeAfter);
+    if (b.observeBefore) {
+      // A live value inside a closing window: a preview would only spend seconds of the window.
+      o.log(`${tag}: window open until ${new Date(b.observeBefore * 1000).toISOString()}${match ? ` for ${describeParams(match.params)}` : ""}; paying for a round now`);
+    } else {
+      const pv = await previewBoundSource(c.cfg.gatewayUrl, b);
+      if (!pv.ok) {
+        o.log(`${tag}: ${pv.reason}`);
+        state.update(key, { lastError: pv.reason });
+        return "preview-failed";
+      }
+      o.log(`${tag}: preview ${match ? `${describeParams(match.params)} = ` : ""}${pv.display}`);
     }
-    const match = recognizeSource(b.preimage);
-    o.log(`${tag}: preview ${match ? `${describeParams(match.params)} = ` : ""}${pv.display}`);
     const got = await payRound(c, state, b, src, o);
     if (typeof got === "string") {
       o.log(`${tag}: ${got}`);
@@ -191,11 +206,42 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
   return "resolved";
 }
 
+/**
+ * Why no round can settle the market any more, or null. Rounds are stamped when they run, so once
+ * `observe_before` has passed none taken now falls inside the window: paying for one would be waste.
+ */
+export function windowClosed(b: Pick<BindingView, "observeBefore" | "fallbackAfter">, nowSecs: number): string | null {
+  if (!b.observeBefore || nowSecs <= b.observeBefore) return null;
+  const at = (t: number) => new Date(t * 1000).toISOString();
+  return `closing window ended ${at(b.observeBefore)} unresolved; only the fallback resolver can settle it, from ${at(b.fallbackAfter)}`;
+}
+
+/**
+ * When the keeper should look again: the earliest `observe_after` still ahead among windowed markets
+ * (unix s), so a 2-minute window is not half spent waiting for the next poll; null if none.
+ */
+export function nextWindowStart(bindings: Pick<BindingView, "observeAfter" | "observeBefore">[], nowSecs: number): number | null {
+  const ahead = bindings.filter((b) => b.observeBefore && b.observeAfter > nowSecs).map((b) => b.observeAfter);
+  return ahead.length ? Math.min(...ahead) : null;
+}
+
+export interface TickResult {
+  outcomes: Record<string, Outcome>;
+  /** See `nextWindowStart`. */
+  nextWindowAt: number | null;
+}
+
 export async function tick(c: Client, state: StateFile, o: TickOptions): Promise<Record<string, Outcome>> {
+  return (await tickDetailed(c, state, o)).outcomes;
+}
+
+export async function tickDetailed(c: Client, state: StateFile, o: TickOptions): Promise<TickResult> {
   const bindings = (await listLiveBindings(c.connection, c.resolver.programId)).filter((b) => !o.market || b.market.toBase58() === o.market);
   const markets = await c.connection.getMultipleAccountsInfo(bindings.map((b) => b.market));
   const slot = await c.connection.getSlot("confirmed");
-  const nowSecs = (await c.connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
+  // The round is stamped by the gateway's clock, not the chain's: a block time a few seconds behind
+  // must not make the keeper wait out part of a window.
+  const nowSecs = Math.max((await c.connection.getBlockTime(slot)) ?? 0, Math.floor(Date.now() / 1000));
   const out: Record<string, Outcome> = {};
   for (const [i, b] of bindings.entries()) {
     try {
@@ -205,5 +251,5 @@ export async function tick(c: Client, state: StateFile, o: TickOptions): Promise
       out[b.market.toBase58()] = "error";
     }
   }
-  return out;
+  return { outcomes: out, nextWindowAt: nextWindowStart(bindings, nowSecs) };
 }

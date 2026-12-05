@@ -6,7 +6,7 @@
  */
 import { loadConfig, formatUsdc, rpcHost } from "./config.js";
 import { createClient } from "./client.js";
-import { tick } from "./keeper.js";
+import { tickDetailed } from "./keeper.js";
 import { StateFile } from "./state.js";
 
 const args = process.argv.slice(2);
@@ -32,13 +32,16 @@ process.on("SIGINT", () => {
 });
 
 for (;;) {
+  let sleepSecs = cfg.pollSecs;
   try {
-    const out = await tick(c, state, { dryRun, market, log });
-    if (Object.keys(out).length === 0) log("no live bindings");
+    const { outcomes, nextWindowAt } = await tickDetailed(c, state, { dryRun, market, log });
+    if (Object.keys(outcomes).length === 0) log("no live bindings");
+    // Wake at a closing window's start rather than up to POLL_SECS into it.
+    if (nextWindowAt !== null) sleepSecs = Math.max(1, Math.min(sleepSecs, nextWindowAt - Math.floor(Date.now() / 1000)));
   } catch (e) {
     log(`tick failed: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (once || stop) break;
-  await new Promise((r) => setTimeout(r, cfg.pollSecs * 1000));
+  await new Promise((r) => setTimeout(r, sleepSecs * 1000));
   if (stop) break;
 }

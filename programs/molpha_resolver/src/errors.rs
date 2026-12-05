@@ -46,4 +46,11 @@ pub enum ResolverError {
     FallbackNotOpen,
     #[msg("market already resolved")]
     AlreadyResolved,
+    // New variants go last so earlier error codes keep their numbers.
+    #[msg("round observed after observe_before")]
+    ObservedTooLate,
+    #[msg("observe_before must be 0 or 30 s to 1 h after observe_after")]
+    BadWindow,
+    #[msg("not a binding in the layout before observe_before")]
+    NotLegacyBinding,
 }

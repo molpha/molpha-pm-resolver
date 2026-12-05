@@ -18,6 +18,7 @@ import { RESOLVER_PROGRAM_ID, type RuleOp } from "./programs";
 import { buildSource } from "./catalog/build";
 import {
   HL_CANDLE_CLOSE,
+  HL_OPEN_INTEREST,
   HL_INTERVAL_MS,
   MIN_LEAD_SECS,
   checkOpenable,
@@ -65,10 +66,24 @@ export function nextCandleStart(interval: HlInterval, nowMs = Date.now()): numbe
 
 /** The question when the creator leaves it empty; 64 bytes at most (pm-AMM's name). */
 export function defaultName(p: TemplateParams, op: RuleOp, threshold: string): string {
-  let name = p.template === HL_CANDLE_CLOSE ? `${p.coin} ${p.interval} close ${RULE_LABEL[op]} ${threshold}?` : `${describeParams(p)} ${RULE_LABEL[op]} ${threshold}?`;
-  while (new TextEncoder().encode(name).length > 64) name = name.slice(0, -1);
-  return name;
+  if (p.template === HL_CANDLE_CLOSE) return fitName(`${p.coin} ${p.interval} close`, ` ${RULE_LABEL[op]} ${threshold}?`);
+  return fitName(...nameParts(p, op, threshold));
 }
+
+/** `desc` + `tail` in at most 64 bytes (pm-AMM's name): the description is shortened, never the rule or threshold. */
+function fitName(desc: string, tail: string): string {
+  const bytes = (x: string) => new TextEncoder().encode(x).length;
+  if (bytes(desc + tail) <= 64) return desc + tail;
+  while (desc && bytes(`${desc}…${tail}`) > 64) desc = desc.slice(0, -1);
+  return `${desc.trimEnd()}…${tail}`;
+}
+
+/** The name's description and rule; a live template puts its hour after the threshold. */
+function nameParts(p: TemplateParams, op: RuleOp, threshold: string): [string, string] {
+  if (p.template === HL_OPEN_INTEREST) return [`${p.coin} open interest`, ` ${RULE_LABEL[op]} ${threshold} at ${p.hour.replace("T", " ")}:00 UTC?`];
+  return [describeParams(p), ` ${RULE_LABEL[op]} ${threshold}?`];
+}
+
 
 /** Whether a market on these raw parameters can open at `nowSecs` (closes far enough ahead, within the horizon). */
 export function canOpen(raw: Record<string, unknown>, nowSecs: number): boolean {
@@ -127,6 +142,8 @@ export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): Mar
     marketId,
     endTs,
     observeAfter,
+    // Live templates read the value at round time: only rounds in this window count.
+    observeBefore: times.windowSecs ? observeAfter + times.windowSecs : 0,
     fallbackAfter: observeAfter + times.fallbackDelaySecs,
     source: buildSource(params),
     ruleOp: f.op,

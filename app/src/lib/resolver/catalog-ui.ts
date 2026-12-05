@@ -12,6 +12,7 @@ import {
   HL_CANDLE_CLOSE,
   HL_FUNDING,
   HL_INTERVAL_MS,
+  HL_OPEN_INTEREST,
   MIN_LEAD_SECS,
   OVERNIGHT_RATE,
   TREASURY_YIELD,
@@ -26,6 +27,7 @@ import {
 export const TEMPLATE_LABEL: Record<TemplateId, string> = {
   "hl.candle.close@1": "Candle close price",
   "hl.funding@1": "Funding rate",
+  "hl.openInterest@1": "Open interest",
   "bls.cpiYoy@1": "CPI inflation, YoY",
   "bls.value@1": "CPI index level",
   "fed.target@1": "Fed funds target",
@@ -43,6 +45,7 @@ export const FAMILY_LABEL: Record<TemplateInfo["family"], string> = {
 export const TEMPLATE_LIMITS: Record<TemplateId, string> = {
   "hl.candle.close@1": "SOL, BTC or ETH · 1h, 4h or 1d candle · closes within 30 days",
   "hl.funding@1": "SOL, BTC or ETH · one hourly payment, as a fraction per hour · within 30 days",
+  "hl.openInterest@1": "SOL, BTC or ETH · in coins, read within 2 min after one UTC hour · within 30 days",
   "bls.cpiYoy@1": "Headline %, 1 decimal · closes 10 min before the 08:30 ET release",
   "bls.value@1": "CPI-U index level, not seasonally adjusted (never revised) · one month",
   "fed.target@1": "Upper or lower bound after a scheduled FOMC meeting",
@@ -94,6 +97,12 @@ export function nextDataPoint(id: TemplateId, nowSecs: number): TemplateParams |
         if (p) return p;
       }
       return null;
+    case HL_OPEN_INTEREST:
+      for (let h = 1; h < 4; h++) {
+        const p = openable({ template: id, coin: "BTC", hour: new Date((Math.floor(nowSecs / 3600) + h) * 3_600_000).toISOString().slice(0, 13) }, nowSecs);
+        if (p) return p;
+      }
+      return null;
     case BLS_CPI_YOY:
       return firstOf(Object.keys(CPI_RELEASES).map((month) => ({ template: id, month })), nowSecs);
     case BLS_VALUE:
@@ -125,6 +134,8 @@ export function nextLabel(p: TemplateParams | null): string {
       return `Next: SOL 1h candle closing ${at} UTC`;
     case HL_FUNDING:
       return `Next: the payment at ${p.hour.slice(11)}:00 UTC`;
+    case HL_OPEN_INTEREST:
+      return `Next: BTC open interest at ${p.hour.slice(11)}:00 UTC`;
     case BLS_CPI_YOY:
       return `Next: ${monthName(p.month)} CPI, out ${shortDay(CPI_RELEASES[p.month]!)}`;
     case BLS_VALUE:
@@ -141,6 +152,8 @@ export function nextLabel(p: TemplateParams | null): string {
 /** Live prices for the crypto examples, when known. */
 export interface LiveHints {
   mids?: Record<string, string>;
+  /** Hyperliquid open interest per perp, in coins. */
+  openInterest?: Record<string, string>;
 }
 
 const roundTo = (x: number, step: number) => Math.round(x / step) * step;
@@ -170,6 +183,15 @@ export function exampleMarket(id: TemplateId, nowSecs: number, live: LiveHints =
     }
     case HL_FUNDING:
       return ex(`Will BTC's funding paid at ${p.hour.slice(11)}:00 UTC be negative?`, "lt", "0");
+    case HL_OPEN_INTEREST: {
+      const oi = Number(live.openInterest?.BTC);
+      const at = `${p.hour.slice(11)}:00 UTC`;
+      if (oi > 0) {
+        const t = String(roundTo(oi, 500));
+        return ex(`Will BTC open interest on Hyperliquid be above ${Number(t).toLocaleString("en-US")} BTC at ${at}?`, "gt", t);
+      }
+      return ex(`Will BTC open interest on Hyperliquid be higher than now at ${at}?`, "gt", "");
+    }
     case BLS_CPI_YOY:
       return ex(`Will ${monthName(p.month)} CPI inflation be at least 3.0%?`, "gte", "3.0");
     case BLS_VALUE:

@@ -64,6 +64,7 @@ export function OnChainRows({ f, compact = false }: { f: CreateFormState; compac
         <MetaRow label="YES if" value={`${isCandle ? "close" : "value"} ${RULE_SYMBOL[f.op]} ${f.threshold}`} />
         <MetaRow label="Trading closes" value={fmtUtc(p.spec.endTs * 1000)} />
         <MetaRow label="Resolvable from" value={fmtUtc(p.spec.observeAfter! * 1000)} />
+        {!!p.spec.observeBefore && <MetaRow label="Resolvable until" value={`${fmtUtc(p.spec.observeBefore * 1000)} (then only the fallback)`} />}
         <MetaRow label="Fallback from" value={fmtUtc(p.spec.fallbackAfter! * 1000)} last={compact} />
         {!compact && (
           <>

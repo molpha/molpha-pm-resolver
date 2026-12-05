@@ -18,6 +18,11 @@ pub const MIN_MARKET_SECS: i64 = 300;
 pub const MIN_SETTLE_SECS: i64 = 60;
 /// A fallback key may act only this long after `observe_after`.
 pub const MIN_FALLBACK_DELAY_SECS: i64 = 86_400;
+/// Shortest closing window (`observe_before - observe_after`): one keeper wake-up and one round.
+pub const MIN_WINDOW_SECS: i64 = 30;
+/// Longest closing window: every second of it is more rounds a cranker can choose a value from.
+pub const MAX_WINDOW_SECS: i64 = 3_600;
+const _: () = assert!(MAX_WINDOW_SECS < MIN_FALLBACK_DELAY_SECS, "the fallback must not open inside a window");
 /// Smallest `min_signatures` a binding accepts: one signer alone would decide the market.
 pub const MIN_SIGNATURES_FLOOR: u8 = 2;
 /// Node bits are `[0, 64)` of the signers bitmap; `[64, 256)` are data-provider bits.

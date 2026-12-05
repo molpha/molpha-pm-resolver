@@ -60,6 +60,10 @@ pub struct Binding {
     pub status: BindingStatus,
     pub bump: u8,
     pub auth_bump: u8,
+    /// Latest round time (unix seconds, inclusive) accepted; 0 = no closing window. Set for live
+    /// sources, which read whatever the value is at round time: only a round inside
+    /// `[observe_after, observe_before]` counts. After the status, so the memcmp offsets stay put.
+    pub observe_before: i64,
     /// Signed values that are policy fallbacks, never results.
     #[max_len(0)]
     pub void_values: Vec<[u8; 32]>,
@@ -103,6 +107,7 @@ mod tests {
             status: BindingStatus::Live,
             bump: 255,
             auth_bump: 254,
+            observe_before: 5,
             void_values: vec![[9; 32]; voids],
             source_preimage: preimage,
         }

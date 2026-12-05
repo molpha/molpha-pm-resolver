@@ -68,6 +68,7 @@ import {
   MarketError,
   mintDecimals,
   notResolvable,
+  windowClosed,
   PREPARED_TTL_MS,
   pubkey,
   recordRoundSpend,
@@ -91,7 +92,7 @@ export const TEMPLATE_ID = HL_CANDLE_CLOSE;
 
 // ---- Schemas -------------------------------------------------------------------------------------
 
-const marketStatus = z.enum(["trading", "settling", "resolvable", "resolved"]);
+const marketStatus = z.enum(["trading", "settling", "resolvable", "closed", "resolved"]);
 
 export const marketSummarySchema = () =>
   z.object({
@@ -100,12 +101,16 @@ export const marketSummarySchema = () =>
     name: z.string(),
     binding: z.string().describe("The resolver's binding account for this market."),
     creator: z.string(),
-    status: marketStatus.describe("trading: open. settling: closed, waiting for observe_after. resolvable: a round signed now may settle it. resolved: settled."),
+    status: marketStatus.describe("trading: open. settling: closed, waiting for observe_after. resolvable: a round signed now may settle it. closed: its closing window passed unresolved; only the fallback resolver can settle it. resolved: settled."),
     resolved: z.boolean(),
     winningSide: z.enum(["yes", "no"]).nullable(),
     yesPrice: z.number().describe("Mid YES price 0..1 at the last accrual; the implied probability."),
     endTs: z.number().int().describe("Trading closes, unix seconds."),
     observeAfter: z.number().int().describe("A resolving round must be signed at or after this, unix seconds."),
+    observeBefore: z
+      .number()
+      .int()
+      .describe("0: no closing window (a dated data point). Otherwise a resolving round must be signed at or before this, unix seconds (a live value read at one hour); after it only the fallback resolver can settle."),
     fallbackAfter: z.number().int().describe("From this time the fallback resolver may settle either side, unix seconds."),
     fallbackResolver: z.string().nullable(),
     collateralMint: z.string(),
@@ -287,7 +292,7 @@ function registerListMarketTemplates(server: McpServer, ctx: Context): void {
     {
       title: "List prediction-market templates",
       description:
-        "The templates create_market builds markets from (Hyperliquid candle closes and funding rates; the BLS CPI-U index and CPI inflation; the Fed funds target after an FOMC meeting; Treasury yields; SOFR and EFFR), the release calendars they use, the limits a new market must meet, this server's deployment, signer and caps. Each template's source names one exact data point, so the outcome cannot depend on when the market is resolved, and trading stops before that value can be known. Read only.",
+        "The templates create_market builds markets from (Hyperliquid candle closes, funding rates and open interest; the BLS CPI-U index and CPI inflation; the Fed funds target after an FOMC meeting; Treasury yields; SOFR and EFFR), the release calendars they use, the limits a new market must meet, this server's deployment, signer and caps. A dated template's source names one exact data point, so the outcome cannot depend on when the market is resolved; a live template (open interest) reads the value at one hour and the market only accepts a round signed within 2 minutes after it. Trading stops before the value can be known. Read only.",
       inputSchema: {},
       outputSchema: templatesOutput,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -361,6 +366,7 @@ const describeOutput = z.object({
   market: marketSummarySchema(),
   closesAt: z.string(),
   resolvableFrom: z.string(),
+  resolvableUntil: z.string().optional().describe("Live templates only: the last second a resolving round may be signed at."),
   resolvableNow: z.boolean(),
   notResolvableReason: z.string().optional(),
   source: z.record(z.unknown()).describe("The bound source document; its hash is the market's sourceId. A resolving round runs on exactly this."),
@@ -389,6 +395,7 @@ function registerDescribeMarket(server: McpServer, ctx: Context): void {
         market: m.summary,
         closesAt: iso(m.summary.endTs),
         resolvableFrom: iso(m.summary.observeAfter),
+        ...(m.summary.observeBefore ? { resolvableUntil: iso(m.summary.observeBefore) } : {}),
         resolvableNow: why === null,
         ...(why ? { notResolvableReason: why } : {}),
         source: JSON.parse(new TextDecoder().decode(m.binding.preimage)) as Record<string, unknown>,
@@ -470,13 +477,13 @@ function registerQuoteMarketTrade(server: McpServer, ctx: Context): void {
 
 export const createInputs = {
   template: z.enum(TEMPLATE_IDS).optional().describe("The data point the market settles on (list_market_templates). Default hl.candle.close@1. Each template takes its own parameters below."),
-  coin: z.string().optional().describe("hl.candle.close@1, hl.funding@1: Hyperliquid perp name, e.g. SOL, BTC, ETH."),
+  coin: z.string().optional().describe("hl.candle.close@1, hl.funding@1, hl.openInterest@1: Hyperliquid perp name, SOL, BTC or ETH."),
   interval: z.enum(MARKET_INTERVALS).optional().describe("hl.candle.close@1: candle length. The market settles on this candle's close."),
   closesAt: z
     .union([z.number().int(), z.string()])
     .optional()
     .describe("hl.candle.close@1: when the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
-  hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00."),
+  hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00. hl.openInterest@1: the UTC hour the open interest is read at; trading closes a minute before it and a round counts only within 2 minutes after it."),
   series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level), the only series."),
   month: z.string().optional().describe("bls.value@1, bls.cpiYoy@1: the reference month, YYYY-MM (one with a scheduled release, see calendars)."),
   meeting: z.string().optional().describe("fed.target@1: last day of a scheduled FOMC meeting, YYYY-MM-DD (see calendars)."),
@@ -485,7 +492,7 @@ export const createInputs = {
   rate: z.enum(OVERNIGHT_RATES).optional().describe("rates.overnight@1: sofr or effr."),
   date: z.string().optional().describe("treasury.yield@1, rates.overnight@1: the business day, YYYY-MM-DD."),
   op: z.enum(RULE_OPS).describe("gt: value above threshold. gte, lt, lte, eq likewise. YES when the rule holds."),
-  threshold: z.string().describe('Threshold in the template\'s unit with at most its decimals: USD for a candle ("67.16"), a fraction per hour for funding ("0.0000125"), percent for rates and CPI YoY ("2.8"), the index level for CPI-U.'),
+  threshold: z.string().describe('Threshold in the template\'s unit with at most its decimals: USD for a candle ("67.16"), a fraction per hour for funding ("0.0000125"), coins for open interest ("30000"), percent for rates and CPI YoY ("2.8"), the index level for CPI-U.'),
   minSignatures: z.number().int().min(MIN_SIGNATURES_FLOOR).max(64).optional().describe(`Node signatures a resolving round needs. Default ${DEFAULT_MIN_SIGNATURES}.`),
   initialYesPct: z.number().min(1).max(99).optional().describe("Starting YES price in percent. Default 50."),
   name: z.string().optional().describe("Market name, 64 bytes at most. Default e.g. `SOL 1h close above 67.16?` or `CPI YoY, Nov 2026 above 2.8?`."),
@@ -562,7 +569,8 @@ export function specFor(args: CreateArgs, creator: web3.PublicKey, collateralMin
 
 /** The template and parameters a spec's source was built from (always one: specFor only builds templates). */
 export function templateOf(spec: MarketSpec) {
-  const match = recognizeSource(spec.source.bytes);
+  // A live template's source has no time in it: the hour is the binding's observe_after.
+  const match = recognizeSource(spec.source.bytes, spec.observeAfter);
   if (!match) throw new Error("internal: a template spec's source is not recognised");
   const { template, ...templateParams } = match.params;
   return { template, templateParams, match };
@@ -580,6 +588,7 @@ const createOutput = z.object({
   templateParams: z.record(z.unknown()),
   closesAt: z.string(),
   resolvableFrom: z.string(),
+  resolvableUntil: z.string().optional().describe("Live templates only: the last second a resolving round may be signed at; after it only the fallback resolver can settle."),
   fallbackAfter: z.string(),
   fallbackResolver: z.string(),
   creator: z.string(),
@@ -593,7 +602,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
     {
       title: "Create a prediction market from a template",
       description:
-        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or hourly funding payment, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the funding is paid, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
+        "Create a YES/NO pm-AMM market settled by Molpha, from template parameters only: a `template` (default hl.candle.close@1) with its parameters (a Hyperliquid candle or hourly funding payment, a BLS month, an FOMC meeting, a Treasury or SOFR/EFFR day) and a rule (`op`, `threshold`). The template builds the source with the data point inside it, so the market settles on that one value and cannot be left unpinned. Trading stops when the candle closes or the funding is paid, a minute before the hour for open interest, or 10 minutes before a scheduled release or statement; anyone can settle it once the value is published (resolvableFrom) with a Molpha round (resolve_market). Open interest is live: a round counts only until resolvableUntil (2 minutes after the hour); after that only the fallback resolver can settle it. One v1 transaction binds the source, creates the market and optionally seeds liquidity (`liquidityUsdc`); it costs about 0.1 SOL of rent budget, mostly returned, plus the liquidity. The fallback resolver (default: the creating wallet) may settle either side if no one resolves it within a day of the close. Refuses a duplicate of an existing market (duplicate_market). Run preview_market first and confirm the spec with the person. Signed by OWNER_KEYPAIR (capped by MOLPHA_MARKET_MAX_LIQUIDITY_USDC and MOLPHA_MARKET_MAX_CREATES_PER_DAY), or returned unsigned for `owner`.",
       inputSchema: {
         ...createInputs,
         liquidityUsdc: z.string().optional().describe('Collateral to deposit as liquidity in the same transaction, e.g. "50". Default none.'),
@@ -640,6 +649,7 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
         templateParams: t.templateParams,
         closesAt: iso(tx.endTs),
         resolvableFrom: iso(tx.observeAfter),
+        ...(spec.observeBefore ? { resolvableUntil: iso(spec.observeBefore) } : {}),
         fallbackAfter: iso(tx.fallbackAfter),
         fallbackResolver: tx.fallbackResolver,
         creator: s.wallet.toBase58(),
@@ -652,13 +662,13 @@ function registerCreateMarket(server: McpServer, ctx: Context): void {
 }
 
 
-/** Bound markets on the same source (so the same data point) with the same rule: a new one would split liquidity. */
+/** Bound markets on the same data point (source, and observe_after: every live market on one coin shares a source) with the same rule: a new one would split liquidity. */
 async function duplicatesOf(ctx: Context, spec: MarketSpec) {
   const sourceId = Buffer.from(spec.source.id).toString("hex");
   const threshold = formatInt256Decimal(spec.threshold, templateOf(spec).match.decimals);
   const all = await ctx.listMarkets(ctx.connection, ctx.config.resolverProgram, ctx.now());
   return all
-    .filter((m) => m.sourceId.replace(/^0x/, "") === sourceId && m.ruleOp === spec.ruleOp && m.threshold === threshold)
+    .filter((m) => m.sourceId.replace(/^0x/, "") === sourceId && m.observeAfter === spec.observeAfter && m.ruleOp === spec.ruleOp && m.threshold === threshold)
     .map((m) => ({ market: m.market, name: m.name, status: m.status, yesPrice: m.yesPrice, pinned: m.pinned }));
 }
 
@@ -671,6 +681,7 @@ const previewOutput = z.object({
   source: z.record(z.unknown()).describe("The source document the market binds: what a resolving round fetches."),
   closesAt: z.string(),
   resolvableFrom: z.string(),
+  resolvableUntil: z.string().optional().describe("Live templates only: the last second a resolving round may be signed at; after it only the fallback resolver can settle."),
   fallbackAfter: z.string(),
   fallbackResolver: z.string().nullable().describe("Default: the creating wallet (null when none is known yet)."),
   minSignatures: z.number().int(),
@@ -760,6 +771,7 @@ function registerPreviewMarket(server: McpServer, ctx: Context): void {
         source: JSON.parse(new TextDecoder().decode(spec.source.bytes)) as Record<string, unknown>,
         closesAt: iso(spec.endTs),
         resolvableFrom: iso(spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS),
+        ...(spec.observeBefore ? { resolvableUntil: iso(spec.observeBefore) } : {}),
         fallbackAfter: iso(spec.fallbackAfter ?? (spec.observeAfter ?? spec.endTs + MIN_SETTLE_SECS) + MIN_FALLBACK_DELAY_SECS),
         fallbackResolver: wallet || args.fallbackResolver ? spec.fallbackResolver.toBase58() : null,
         minSignatures: spec.minSignatures,
@@ -862,7 +874,7 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
     {
       title: "Resolve a prediction market with a Molpha round",
       description:
-        "Settle a pinned market whose data point is out (from its resolvableFrom time), with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free, pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, and one before its resolvable-from time. Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
+        "Settle a pinned market whose data point is out (from its resolvableFrom time), with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free (not inside a live market's 2-minute window, where it pays at once), pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, one before its resolvable-from time, and a live market after its resolvableUntil (window_closed: only the fallback resolver can settle it). Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
       inputSchema: {
         market: marketInput,
         attestation: z
@@ -882,7 +894,7 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
       const m = await loadMarket(ctx, args.market);
       requirePinned(m);
       const why = notResolvable(m, ctx.now());
-      if (why) throw new MarketError("market_not_resolvable", `Market ${m.summary.market} cannot be resolved: ${why}.`);
+      if (why) throw new MarketError(windowClosed(m, ctx.now()) ? "window_closed" : "market_not_resolvable", `Market ${m.summary.market} cannot be resolved: ${why}.`);
       const signaturesRequired = await resolveQuorum(ctx, m);
       const base = { market: m.summary.market, rule: m.summary.rule, signaturesRequired };
 
@@ -892,13 +904,15 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
         attestation = attestationFrom(args.attestation);
         if (!attestation) throw new MarketError("invalid_input", "attestation is not a signed Molpha round (gateway attestation, or execute_x402_round's result)");
       } else {
-        const preview = await previewBoundSource(ctx.config.gatewayUrl, m.binding);
-        if (!preview.ok) throw new MarketError("market_not_resolvable", `Not paying for a round: ${preview.reason}.`);
-        extra = { preview: { display: preview.display, encoded: preview.encoded } };
+        // Inside a closing window there is no time for a preview before paying: the round is bought at
+        // once and checked against the rule after (checkRound), as the keeper does. A dry run pays nothing.
+        const preview = !m.binding.observeBefore || dryRun ? await previewBoundSource(ctx.config.gatewayUrl, m.binding) : null;
+        if (preview && !preview.ok) throw new MarketError("market_not_resolvable", `Not paying for a round: ${preview.reason}.`);
+        if (preview?.ok) extra = { preview: { display: preview.display, encoded: preview.encoded } };
         const x = x402Context(ctx);
         const plan = await planX402Round(x, boundSource(m.binding), signaturesRequired);
         extra.roundPriceUsdc = fromAtomic(plan.priceAtomic, 6);
-        if (dryRun) {
+        if (dryRun && preview?.ok) {
           const value = Uint8Array.from(Buffer.from(preview.encoded.slice(2), "hex"));
           const expectedSide = evaluateRule(m.binding.valueKind, m.binding.ruleOp, value, m.binding.ruleThreshold) ? "yes" : "no";
           return { mode: s.mode, dryRun: true, ...base, ...extra, expectedSide };
