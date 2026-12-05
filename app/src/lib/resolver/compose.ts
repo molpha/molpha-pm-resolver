@@ -3,14 +3,12 @@
  *
  * The model only picks parameters (coin, candle, rule, threshold), asks one clarifying question, or
  * says the question is outside the template. It never writes the source, the rule text or the times:
- * the parameters go through the same `buildSpec` as the form, and the form renders what goes on chain.
+ * the parameters go through the same template checks as the form (`template.ts`), and the form renders what goes on chain.
  * No keys, wallets or tools reach the model; the question is data.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { web3 } from "@anchor-lang/core";
-import { MARKET_INTERVALS, buildSpec } from "./create";
 import type { RuleOp } from "./programs";
-import { HL_INTERVAL_MS, type HlInterval } from "./sources";
+import { HL_INTERVAL_MS, MARKET_INTERVALS, checkCandle, checkThreshold, type HlInterval } from "./template";
 
 export const COMPOSE_MODEL = "claude-opus-5-5";
 export const MAX_QUESTION_CHARS = 300;
@@ -103,20 +101,9 @@ export function draftFromModel(out: unknown, nowMs: number): ComposeResult {
   }
   const draft: MarketDraft = { coin, interval, candleStartMs, op, threshold };
   try {
-    // Placeholder fallback and mint: only the template checks matter here; the form fills the real ones.
-    buildSpec(
-      {
-        ...draft,
-        minSignatures: 3,
-        fallback: web3.SystemProgram.programId.toBase58(),
-        name: "",
-        priceBps: 5000,
-        liquidity: 0,
-        collateralMint: web3.SystemProgram.programId,
-      },
-      BigInt(0),
-      Math.floor(nowMs / 1000),
-    );
+    // The form's own template checks (no Solana imports: this runs in a server route).
+    checkCandle(interval, candleStartMs, Math.floor(nowMs / 1000));
+    checkThreshold(threshold);
   } catch (e) {
     return { kind: "unsupported", reason: e instanceof Error ? e.message : String(e) };
   }

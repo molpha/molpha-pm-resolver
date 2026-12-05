@@ -4,9 +4,9 @@
  */
 import { defineSource, sx, type ParsedSource } from "@molpha/sdk";
 
-/** Hyperliquid candle intervals and their length. 1m candles stop being served after ~3.5 days. */
-export const HL_INTERVAL_MS = { "1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 } as const;
-export type HlInterval = keyof typeof HL_INTERVAL_MS;
+import { HL_INTERVAL_MS, type HlInterval } from "./template";
+
+export { HL_INTERVAL_MS, type HlInterval } from "./template";
 
 /**
  * The close of one Hyperliquid candle, int256 with 4 decimals. Nodes refuse to sign (the `$ts`
