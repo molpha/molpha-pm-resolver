@@ -15,6 +15,7 @@ import {
   TEMPLATES,
   TENORS,
   TOKEN_SUPPLY,
+  supplyToken,
   supplyTokens,
   type BlsSeries,
   type LiveChain,
@@ -172,6 +173,11 @@ export function ManualBuilder({ f, onBackToDraft }: { f: CreateFormState; onBack
                 </button>
               ))}
             </div>
+            {supplyTokens(f.fields.chain).includes(f.fields.token) && supplyToken(f.fields.chain, f.fields.token).holderBurn && (
+              <p className="text-[10px] text-muted font-mono mt-[4px]">
+                Any {f.fields.token} holder can burn their own tokens, after trading closes too. With the supply just above the threshold, whoever wins below it can burn the difference to cross it (at the cost of what they burn).
+              </p>
+            )}
           </Field>
         )}
 

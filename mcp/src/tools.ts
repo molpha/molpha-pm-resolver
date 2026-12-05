@@ -485,7 +485,7 @@ export const createInputs = {
     .describe("hl.candle.close@1: when the candle closes (and trading stops): unix seconds or an ISO 8601 time, on the interval grid (e.g. 15:00Z for 1h). Omit for the next candle that closes at least 10 minutes from now."),
   hour: z.string().optional().describe("hl.funding@1: the UTC hour the funding payment is made at, YYYY-MM-DDTHH; 2026-12-10T00 is the payment at 00:00 for 23:00-00:00. hl.openInterest@1, token.supply@1, sky.savingsRate@1: the UTC hour the value is read at; trading closes a minute before it and a round counts only within its 2-minute window (from the hour, or 20 minutes after it for Ethereum reads, which see the finalized block 20 minutes back)."),
   chain: z.enum(["solana", "ethereum"]).optional().describe("token.supply@1: the chain whose supply is read."),
-  token: z.string().optional().describe("token.supply@1: USDC, USDT or PYUSD on solana; USDC, USDT, USDS or USDe on ethereum."),
+  token: z.string().optional().describe("token.supply@1: USDC, USDT or PYUSD on solana; USDC, USDT, USDS or USDe on ethereum. Holders can burn every token here except Ethereum USDC and USDT, which lowers the supply even after trading closes."),
   product: z.enum(["susds", "sdai"]).optional().describe("sky.savingsRate@1: susds (Sky Savings Rate) or sdai (DAI Savings Rate)."),
   series: z.enum(Object.keys(BLS_SERIES) as [keyof typeof BLS_SERIES]).optional().describe("bls.value@1: cpi (CPI-U index level), the only series."),
   month: z.string().optional().describe("bls.value@1, bls.cpiYoy@1: the reference month, YYYY-MM (one with a scheduled release, see calendars)."),

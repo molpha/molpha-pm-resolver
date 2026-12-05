@@ -50,6 +50,12 @@ round's timestamp, not the submission time); without one, only the fallback reso
 a day later. Inside the 2-minute window `resolve_market` pays for the round at once
 instead of previewing first. Duplicates are matched on source, hour (`observe_after`) and rule.
 
+Stablecoin supply can move after trading closes without the issuer: any holder can burn their own
+tokens on Solana (every mint) and on Ethereum for USDS and USDe; only the issuers change Ethereum USDC
+and USDT. With the supply just above the threshold, whoever wins below it can burn the difference and
+cross it, at the cost of the tokens burned. This is accepted and documented, not prevented (Solana
+keeps no past state to read from before the close).
+
 ## Tools
 
 | Tool | Writes | What it does |

@@ -41,7 +41,11 @@ corrections in the implementation plan).
     the gateway stamps every round "now", a window nobody used leaves only `fallback_resolve`.
     Inside the window rounds can differ; a cranker who buys several can pick one, which matters only
     when the value sits within a hair of the threshold (the tolerance median and the short window
-    narrow this; it is not removed).
+    narrow this; it is not removed). Stablecoin supply can also be lowered after trading closes by
+    anyone holding the token: every SPL mint, and USDS and USDe on Ethereum, let holders burn their
+    own tokens (only the issuers change Ethereum USDC and USDT). With the supply just above the
+    threshold, whoever wins below it can burn the difference, at the cost of what they burn. Accepted
+    and documented, not prevented: Solana keeps no past state to read from before the close.
 
   `@molpha/pm-markets` builds markets from templates only, and its `checkBinding` reports
   `pinned: false` for any market whose stored source is not byte-identical to a template, whose

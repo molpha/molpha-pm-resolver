@@ -143,29 +143,40 @@ export const LIVE_CHAINS = {
 } as const;
 export type LiveChain = keyof typeof LIVE_CHAINS;
 
+export interface SupplyTokenInfo {
+  address: string;
+  decimals: number;
+  /** Any holder can burn their own tokens (see `SUPPLY_TOKENS`). */
+  holderBurn: boolean;
+}
+
 /**
  * Stablecoins a supply market may read: the SPL mint or ERC-20 contract and its decimals, which Molpha
- * Data reads once and writes into the source (checked on chain 2026-12-05). Only the issuer mints or
- * burns them, so nobody else can move the value inside the window.
+ * Data reads once and writes into the source (checked on chain 2026-12-05). `holderBurn`: any holder can
+ * burn their own tokens and so lower the supply, after trading closes too (every SPL mint; USDS and USDe,
+ * checked with eth_call 2026-12-05). Only USDC's and USDT's issuers can change their Ethereum supply.
+ * Burning costs the amount burned and only moves the value down; a market is exposed to it when the
+ * supply sits just above its threshold. Accepted and documented, not prevented: Solana keeps no past
+ * state to read from before the close.
  */
 export const SUPPLY_TOKENS = {
   solana: {
-    USDC: { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
-    USDT: { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 },
-    PYUSD: { address: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6 },
+    USDC: { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6, holderBurn: true },
+    USDT: { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6, holderBurn: true },
+    PYUSD: { address: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6, holderBurn: true },
   },
   ethereum: {
-    USDC: { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
-    USDT: { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
-    USDS: { address: "0xdc035d45d973e3ec169d2276ddab16f1e407384f", decimals: 18 },
-    USDe: { address: "0x4c9edd5852cd905f086c759e8383e09bff1e68b3", decimals: 18 },
+    USDC: { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6, holderBurn: false },
+    USDT: { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6, holderBurn: false },
+    USDS: { address: "0xdc035d45d973e3ec169d2276ddab16f1e407384f", decimals: 18, holderBurn: true },
+    USDe: { address: "0x4c9edd5852cd905f086c759e8383e09bff1e68b3", decimals: 18, holderBurn: true },
   },
-} as const satisfies Record<LiveChain, Record<string, { address: string; decimals: number }>>;
+} as const satisfies Record<LiveChain, Record<string, SupplyTokenInfo>>;
 export type SupplyToken = { [C in LiveChain]: keyof (typeof SUPPLY_TOKENS)[C] }[LiveChain];
 /** The tokens a chain's supply markets may read. */
 export const supplyTokens = (chain: LiveChain) => Object.keys(SUPPLY_TOKENS[chain]) as SupplyToken[];
-export const supplyToken = (chain: LiveChain, token: SupplyToken): { address: string; decimals: number } =>
-  (SUPPLY_TOKENS[chain] as Record<string, { address: string; decimals: number }>)[token]!;
+export const supplyToken = (chain: LiveChain, token: SupplyToken): SupplyTokenInfo =>
+  (SUPPLY_TOKENS[chain] as Record<string, SupplyTokenInfo>)[token]!;
 
 /** Sky savings products on Ethereum and the contract holding each per-second rate (molpha-data `savings.sky`). */
 export const SKY_PRODUCTS = {
@@ -245,7 +256,7 @@ export const TEMPLATES: readonly TemplateInfo[] = [
     family: "crypto",
     title: "Stablecoin supply",
     description:
-      "The total supply of one stablecoin, in whole tokens, at the top of one UTC hour: a live value, so only a round signed in a 2-minute window settles the market. On Solana the mint's finalized supply is read within 2 minutes after the hour (the median of the nodes' reads). On Ethereum a round reads totalSupply() at the finalized block 20 minutes before it, so the window opens 20 minutes after the hour and reads the value at the hour. Trading closes a minute before the hour. Only the issuer mints or burns, so nobody else can move the value inside the window. If nobody resolves in the window, the fallback resolver settles it a day later.",
+      "The total supply of one stablecoin, in whole tokens, at the top of one UTC hour: a live value, so only a round signed in a 2-minute window settles the market. On Solana the mint's finalized supply is read within 2 minutes after the hour (the median of the nodes' reads). On Ethereum a round reads totalSupply() at the finalized block 20 minutes before it, so the window opens 20 minutes after the hour and reads the value at the hour. Trading closes a minute before the hour. Holders can burn their own tokens on Solana (every mint) and on Ethereum for USDS and USDe, which lowers the supply, after trading closes too: when the supply sits just above the threshold, whoever wins below it can burn the difference and cross it (it costs the amount burned). Only the issuers change Ethereum USDC and USDT supply. If nobody resolves in the window, the fallback resolver settles it a day later.",
     value: { type: "int256", decimals: 6, unit: "tokens" },
     params: [
       { name: "chain", description: "solana or ethereum.", values: Object.keys(LIVE_CHAINS) },
