@@ -15,10 +15,11 @@ It is a fork of the [pm-AMM reference app](https://github.com/sparkfun-labs/pm-a
 
 ## Wallets
 
-Creating a market needs a wallet that signs **v1** transactions through Wallet Standard
-(`solana:signTransaction` listing version 1): Backpack. Phantom and Solflare are refused with a
-message, and Ledger refuses v1 itself. Trading and liquidity are legacy transactions and work with
-any wallet.
+A wallet that signs **v1** transactions through Wallet Standard (`solana:signTransaction` listing
+version 1, e.g. Backpack) creates a market in one atomic transaction. Any other wallet (Phantom,
+Solflare, Ledger) gets the legacy fallback: two or three transactions signed in one prompt and sent
+in order (`begin_binding`, then `append_preimage` + `create_market`; see the root README). Trading
+and liquidity are legacy transactions and work with any wallet.
 
 ## Run
 

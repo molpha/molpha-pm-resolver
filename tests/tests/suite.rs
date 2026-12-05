@@ -1206,3 +1206,246 @@ fn create_and_seed_liquidity_in_one_v1_transaction() {
     assert_eq!(env.token_amount(&user), 400_000_000);
     assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Live);
 }
+
+// ---------- Chunked creation for wallets without v1 (begin_binding + append_preimage) ----------
+
+/// First chunk of `begin_binding` in the legacy flow; the app uses the same split.
+const FIRST_CHUNK: usize = 700;
+
+/// The HL binding split for legacy transactions: begin (first chunk), append (rest), create.
+fn hl_chunked(
+    env: &mut Env,
+    id: u64,
+    creator: &Keypair,
+) -> (Vec<Instruction>, Instruction, Instruction) {
+    let mut args = hl_one_shot_args(env, id);
+    let whole = std::mem::take(&mut args.source_preimage);
+    let total = whole.len() as u16;
+    args.source_preimage = whole[..FIRST_CHUNK].to_vec();
+    let begin = ix_begin_binding(&creator.pubkey(), id, total, args);
+    let append = ix_append_preimage(&creator.pubkey(), id, whole[FIRST_CHUNK..].to_vec());
+    let create = ix_create_market(&creator.pubkey(), id, &env.collateral_mint, create_args());
+    (vec![begin], append, create)
+}
+
+#[test]
+fn legacy_transactions_bind_and_create_the_hl_market() {
+    let mut env = Env::new();
+    let id = 61;
+    let creator = env.funded(10);
+    let (begin, append, create) = hl_chunked(&mut env, id, &creator);
+    let tx1 = legacy_size(&begin, &creator);
+    let tx2 = legacy_size(&[append.clone(), create.clone()], &creator);
+    println!("legacy flow, 854 B preimage: begin_binding({FIRST_CHUNK} B)={tx1} B, append+create_market={tx2} B");
+    assert!(tx1 <= 1232 && tx2 <= 1232, "both fit a legacy transaction");
+
+    env.ok(&begin, &[&creator]);
+    let p = pdas(id);
+    let b = env.binding(&p.binding);
+    assert_eq!(b.status, BindingStatus::Writing);
+    assert_eq!(b.source_preimage.len(), FIRST_CHUNK);
+    // Allocated for the whole preimage from the start: never resized.
+    assert_eq!(
+        env.account(&p.binding).unwrap().data.len(),
+        molpha_resolver::state::Binding::space(hl_rounds().canonical.len(), 0)
+    );
+
+    env.ok(&[append, create], &[&creator]);
+    let b = env.binding(&p.binding);
+    assert_eq!(b.status, BindingStatus::Live);
+    assert_eq!(b.source_preimage, hl_rounds().canonical);
+    assert_eq!(env.market(&p.market).authority, p.auth);
+
+    // Resolves from the live rounds exactly like a v1-created market.
+    let hl = hl_rounds();
+    let att = &hl.rounds[0];
+    env.set_time((att.payload.timestamp / 1000) as i64 + 2);
+    let reg = env.account(&env.registry).unwrap();
+    let ck = coalition_key_from_registry(&reg.data, att);
+    let c = env.funded(1);
+    let registry = env.registry;
+    env.ok(
+        &[ix_resolve(&c.pubkey(), id, &registry, att.clone(), ck)],
+        &[&c],
+    );
+    assert_eq!(env.market(&p.market).winning_side, WIN_YES);
+}
+
+#[test]
+fn a_writing_binding_takes_only_its_creators_exact_bytes() {
+    let mut env = Env::new();
+    let id = 62;
+    let creator = env.funded(10);
+    let (begin, append, create) = hl_chunked(&mut env, id, &creator);
+    env.ok(&begin, &[&creator]);
+    let rest = hl_rounds().canonical[FIRST_CHUNK..].to_vec();
+
+    // No market while the preimage is incomplete.
+    expect_resolver_err(env.send(&[create], &[&creator]), E::BadBindingStatus);
+    // A stranger cannot append.
+    let stranger = env.funded(1);
+    let mut foreign = ix_append_preimage(&stranger.pubkey(), id, rest.clone());
+    foreign.accounts[0].pubkey = stranger.pubkey();
+    expect_anchor_err(
+        env.send(&[foreign], &[&stranger]),
+        AnchorError::ConstraintHasOne,
+    );
+    // Past the allocated length.
+    let mut long = rest.clone();
+    long.push(b' ');
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, long)],
+            &[&creator],
+        ),
+        E::BadPreimageLength,
+    );
+    // The right length with a wrong byte fails the keccak and changes nothing.
+    let mut wrong = rest.clone();
+    wrong[0] ^= 1;
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, wrong)],
+            &[&creator],
+        ),
+        E::SourceIdMismatch,
+    );
+    assert_eq!(
+        env.binding(&pdas(id).binding).source_preimage.len(),
+        FIRST_CHUNK
+    );
+    // In pieces is fine; the last piece makes it Ready.
+    let (a, b) = rest.split_at(10);
+    env.ok(
+        &[ix_append_preimage(&creator.pubkey(), id, a.to_vec())],
+        &[&creator],
+    );
+    assert_eq!(
+        env.binding(&pdas(id).binding).status,
+        BindingStatus::Writing
+    );
+    env.ok(
+        &[ix_append_preimage(&creator.pubkey(), id, b.to_vec())],
+        &[&creator],
+    );
+    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Ready);
+    // A Ready binding takes no more bytes.
+    expect_resolver_err(
+        env.send(
+            &[ix_append_preimage(&creator.pubkey(), id, vec![b' '])],
+            &[&creator],
+        ),
+        E::BadBindingStatus,
+    );
+    drop(append);
+}
+
+#[test]
+fn begin_binding_checks_lengths_and_terms_and_a_writing_binding_closes() {
+    let mut env = Env::new();
+    let creator = env.funded(10);
+    let id = 63;
+    let mut args = hl_one_shot_args(&mut env, id);
+    let whole = std::mem::take(&mut args.source_preimage);
+
+    // First chunk longer than the declared total, or a total over the cap.
+    let mut a = args.clone();
+    a.source_preimage = whole.clone();
+    expect_resolver_err(
+        env.send(
+            &[ix_begin_binding(&creator.pubkey(), id, 10, a)],
+            &[&creator],
+        ),
+        E::BadPreimageLength,
+    );
+    let mut a = args.clone();
+    a.source_preimage = whole[..10].to_vec();
+    expect_resolver_err(
+        env.send(
+            &[ix_begin_binding(&creator.pubkey(), id, 2049, a)],
+            &[&creator],
+        ),
+        E::BadPreimageLength,
+    );
+    // Same term checks as init_binding.
+    let mut a = args.clone();
+    a.source_preimage = whole[..10].to_vec();
+    a.min_signatures = 1;
+    expect_resolver_err(
+        env.send(
+            &[ix_begin_binding(
+                &creator.pubkey(),
+                id,
+                whole.len() as u16,
+                a,
+            )],
+            &[&creator],
+        ),
+        E::MinSignaturesTooLow,
+    );
+    // The whole preimage in begin_binding is Ready at once.
+    let mut a = args.clone();
+    a.source_preimage = whole.clone();
+    env.ok(
+        &[ix_begin_binding(
+            &creator.pubkey(),
+            id,
+            whole.len() as u16,
+            a,
+        )],
+        &[&creator],
+    );
+    assert_eq!(env.binding(&pdas(id).binding).status, BindingStatus::Ready);
+
+    // A binding left Writing is closed by its creator, rent back.
+    let id2 = 64;
+    let mut a = hl_one_shot_args(&mut env, id2);
+    a.source_preimage = whole[..FIRST_CHUNK].to_vec();
+    env.ok(
+        &[ix_begin_binding(
+            &creator.pubkey(),
+            id2,
+            whole.len() as u16,
+            a,
+        )],
+        &[&creator],
+    );
+    let before = env.lamports(&creator.pubkey());
+    let rent = env.lamports(&pdas(id2).binding);
+    env.ok(&[ix_close_binding(&creator.pubkey(), id2)], &[&creator]);
+    assert!(env.account(&pdas(id2).binding).is_none());
+    assert!(env.lamports(&creator.pubkey()) + 10_000 >= before + rent);
+}
+
+#[test]
+fn app_built_legacy_create_runs() {
+    // The browser's fallback for wallets without v1: the same market as two legacy transactions.
+    let mut env = Env::new();
+    let creator = env.funded(10);
+    let (id, mint, txs) = app_create_legacy(&creator.pubkey());
+    env.svm
+        .set_account(mint, mint_account(&env.mint_authority.pubkey(), 6))
+        .unwrap();
+    // Same bytes as the Rust builders (begin with the first 700 bytes, then append + create).
+    let mut args = hl_one_shot_args(&mut env, id);
+    let whole = std::mem::take(&mut args.source_preimage);
+    args.source_preimage = whole[..FIRST_CHUNK].to_vec();
+    let rust = [
+        ix_begin_binding(&creator.pubkey(), id, whole.len() as u16, args),
+        ix_append_preimage(&creator.pubkey(), id, whole[FIRST_CHUNK..].to_vec()),
+        ix_create_market(&creator.pubkey(), id, &mint, create_args()),
+    ];
+    let ts: Vec<&Instruction> = txs.iter().flat_map(|(_, ixs)| ixs.iter()).collect();
+    assert_eq!(ts.len(), rust.len());
+    for (t, r) in ts.iter().zip(rust.iter()) {
+        assert_eq!(t.accounts, r.accounts, "account metas");
+        assert_eq!(t.data, r.data, "instruction data");
+    }
+    for (size, ixs) in &txs {
+        assert!(*size <= 1232, "legacy limit ({size} B)");
+        env.ok(ixs, &[&creator]);
+    }
+    let b = env.binding(&pdas(id).binding);
+    assert_eq!(b.status, BindingStatus::Live);
+    assert_eq!(b.source_preimage, hl_rounds().canonical);
+}

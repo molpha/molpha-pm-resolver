@@ -6,7 +6,7 @@ use crate::{
     state::{Binding, BindingStatus},
 };
 
-/// Creator: close a binding whose market was never created (`Ready`) and return its rent.
+/// Creator: close a binding whose market was never created (`Ready` or `Writing`) and return its rent.
 ///
 /// Sent together with `create_market` in one v1 transaction, a binding never lingers. A client that
 /// sends `init_binding` alone makes the market id public before the market exists: anyone can then

@@ -5,7 +5,14 @@
 import { web3 } from "@anchor-lang/core";
 import { encodeInt256Decimal } from "@molpha/sdk";
 import { createSolanaRpc, getBase64Decoder } from "@solana/kit";
-import { pmAmmProgram, createMarketV1Message, depositLiquidityInstruction, resolverProgram, type MarketSpec } from "./market";
+import {
+  pmAmmProgram,
+  createMarketLegacyTransactions,
+  createMarketV1Message,
+  depositLiquidityInstruction,
+  resolverProgram,
+  type MarketSpec,
+} from "./market";
 import { RESOLVER_PROGRAM_ID, type RuleOp } from "./programs";
 import { hlCandleClose } from "./sources";
 import { HL_INTERVAL_MS, MIN_LEAD_SECS, checkCandle, checkThreshold, type HlInterval } from "./template";
@@ -110,6 +117,30 @@ export async function buildCreateTransaction(
   const { value: bh } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
   const built = await createMarketV1Message(resolverProgram(connection, RESOLVER_PROGRAM_ID), creator, spec, bh, extra);
   return { ...built, blockhash: bh.blockhash as string, lastValidBlockHeight: bh.lastValidBlockHeight };
+}
+
+/** The same market for wallets without v1: two or three legacy transactions, sent in order. */
+export async function buildCreateLegacyTransactions(
+  connection: web3.Connection,
+  creator: web3.PublicKey,
+  spec: MarketSpec,
+  liquidity: number,
+) {
+  const extra =
+    liquidity > 0
+      ? [
+          await depositLiquidityInstruction(
+            pmAmmProgram(connection),
+            creator,
+            spec.marketId,
+            spec.collateralMint,
+            BigInt(Math.round(liquidity * 1e6)),
+          ),
+        ]
+      : [];
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const txs = await createMarketLegacyTransactions(resolverProgram(connection, RESOLVER_PROGRAM_ID), creator, spec, blockhash, extra);
+  return { txs, blockhash, lastValidBlockHeight };
 }
 
 const b64 = (bytes: Uint8Array) => getBase64Decoder().decode(bytes);

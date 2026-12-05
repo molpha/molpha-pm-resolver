@@ -34,6 +34,17 @@ pub mod molpha_resolver {
         instructions::init_binding(ctx, args)
     }
 
+    /// Creator: `init_binding` for wallets without v1 transactions: allocate the binding for the
+    /// whole preimage and store its first chunk. The binding is `Writing` until the last chunk.
+    pub fn begin_binding(ctx: Context<BeginBinding>, args: BeginBindingArgs) -> Result<()> {
+        instructions::begin_binding(ctx, args)
+    }
+
+    /// Creator: the next preimage chunk of a `Writing` binding; the last one checks the keccak.
+    pub fn append_preimage(ctx: Context<AppendPreimage>, chunk: Vec<u8>) -> Result<()> {
+        instructions::append_preimage(ctx, chunk)
+    }
+
     /// Creator: close a binding whose market was never created; its rent goes back to the creator.
     pub fn close_binding(ctx: Context<CloseBinding>) -> Result<()> {
         instructions::close_binding(ctx)

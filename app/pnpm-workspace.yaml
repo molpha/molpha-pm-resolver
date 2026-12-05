@@ -6,3 +6,9 @@ allowBuilds:
   bufferutil: false
   utf-8-validate: false
   bigint-buffer: false
+
+# rpc-websockets 9.3.9 (via @solana/web3.js) require()s uuid ^14, which is ESM-only: on Vercel every
+# server render that loads @anchor-lang/core (a serverExternalPackage) failed with ERR_REQUIRE_ESM
+# (all /market/<id> pages answered 500). 9.3.8 depends on uuid ^11, which ships CommonJS.
+overrides:
+  rpc-websockets: 9.3.8

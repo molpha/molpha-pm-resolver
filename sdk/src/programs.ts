@@ -48,12 +48,12 @@ export const registryPda = (version: number, molphaProgram: web3.PublicKey = MOL
 
 export type ValueKind = "int256" | "uint256" | "word";
 export type RuleOp = "gt" | "gte" | "lt" | "lte" | "eq";
-export type BindingStatus = "ready" | "live";
+export type BindingStatus = "ready" | "live" | "writing";
 
 /** Byte offsets of `Binding` fixed fields (`state.rs`), for `getProgramAccounts` filters. */
 export const BINDING_SOURCE_ID_OFFSET = 72;
 export const BINDING_STATUS_OFFSET = 203;
-export const BINDING_STATUS_LIVE = 1; // BindingStatus: Ready = 0, Live = 1
+export const BINDING_STATUS_LIVE = 1; // BindingStatus: Ready = 0, Live = 1, Writing = 2 (begin_binding)
 
 export interface BindingView {
   address: web3.PublicKey;
