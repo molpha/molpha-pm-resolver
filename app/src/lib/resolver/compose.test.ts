@@ -33,7 +33,10 @@ test("a market draft: parameters only, candle start from the close", async () =>
     draft: { params: { template: "hl.candle.close@1", coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17) }, op: "gt", threshold: "63", note: null },
   });
   const req = calls[0]!;
+  assert.equal(req.model, "claude-haiku-5-5");
   assert.equal(req.model, COMPOSE_MODEL);
+  assert.equal((req as { fallbacks?: unknown }).fallbacks, undefined); // Haiku 5.5 has no server-side fallback
+  assert.equal((req as { betas?: unknown }).betas, undefined);
   assert.equal(req.output_config?.format?.type, "json_schema");
   assert.equal(req.tools, undefined); // no tools reach the model
   assert.match(JSON.stringify(req.messages), /<question>\\nWill SOL close above 63/);

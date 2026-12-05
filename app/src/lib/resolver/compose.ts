@@ -41,7 +41,7 @@ import {
   type TemplateParams,
 } from "./catalog/rules";
 
-export const COMPOSE_MODEL = "claude-opus-5-5";
+export const COMPOSE_MODEL = "claude-haiku-5-5";
 export const MAX_QUESTION_CHARS = 300;
 export const COMPOSE_COINS = ["SOL", "BTC", "ETH"] as const;
 const OPS = ["gt", "gte", "lt", "lte"] as const satisfies readonly RuleOp[];
@@ -248,9 +248,9 @@ export function composeUserTurn(question: string, nowMs: number, context?: Compo
 export async function composeMarket(client: ComposeClient, question: string, nowMs: number, context?: ComposeContext): Promise<ComposeResult> {
   const res = await client.beta.messages.create({
     model: COMPOSE_MODEL,
+    // Haiku 5.5 thinks by default and thinking counts here; low effort keeps it short.
+    // No `fallbacks`: Haiku 5.5 has no server-side fallback (a list 400s), so a refusal stays one.
     max_tokens: 2048,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
     output_config: { effort: "low", format: { type: "json_schema", schema: COMPOSE_SCHEMA as unknown as Record<string, unknown> } },
     system: [{ type: "text", text: COMPOSE_SYSTEM, cache_control: { type: "ephemeral" } }],
     messages: [
