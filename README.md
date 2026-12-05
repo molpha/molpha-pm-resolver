@@ -32,10 +32,12 @@ corrections in the implementation plan).
   There are two kinds of template:
   - *Dated* templates (candle close, funding, CPI, FOMC, Treasury, overnight rates) read a fixed,
     closed data point named in the source, in exact mode, and have no window.
-  - *Live* templates (`hl.openInterest@1`) read the value at round time, in tolerance mode. The source
-    has no time in it (every open-interest market on one coin shares a source id); the binding's
-    window does the pinning: `observe_after` on the hour, `observe_before` 2 minutes later, trading
-    closing a minute before the hour. A round outside the window fails `ObservedTooLate`, and since
+  - *Live* templates (`hl.openInterest@1`, `token.supply@1`, `sky.savingsRate@1`) read the value at
+    round time. The source has no time in it (every market on one coin, token or product shares a
+    source id); the binding's window does the pinning: `observe_after` on the hour, `observe_before`
+    2 minutes later, trading closing a minute before the hour. Ethereum reads (Ethereum supply, the
+    Sky savings rate) are pinned by the nodes to the finalized block 20 minutes before the round's
+    timestamp, so their window opens 20 minutes after the hour and reads the state at the hour. A round outside the window fails `ObservedTooLate`, and since
     the gateway stamps every round "now", a window nobody used leaves only `fallback_resolve`.
     Inside the window rounds can differ; a cranker who buys several can pick one, which matters only
     when the value sits within a hair of the threshold (the tolerance median and the short window

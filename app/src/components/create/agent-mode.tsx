@@ -82,7 +82,7 @@ export function AgentMode({
   };
 
   const examples = TEMPLATES.flatMap((t) => {
-    const m = exampleMarket(t.id, nowSecs, { mids: f.mids, openInterest: f.openInterest });
+    const m = exampleMarket(t.id, nowSecs, { mids: f.mids, openInterest: f.openInterest, solanaUsdcSupply: f.solanaUsdcSupply, susdsApy: f.susdsApy });
     return m ? [{ id: t.id, q: m.question, market: m } satisfies Example] : [];
   });
   /** An example: ask the agent, or (drafting off) open the builder on that template. */

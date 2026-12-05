@@ -17,6 +17,8 @@ import {
   normalizeParams,
   recognizeSource,
   TEMPLATES,
+  describeParams,
+  valueOf,
   type TemplateParams,
 } from "./templates.js";
 
@@ -33,12 +35,12 @@ test("each template builds the Molpha Data catalog's bytes for the same data poi
     assert.equal(src.canonical, c.canonical, `${c.catalog} ${JSON.stringify(c.params)}`);
     assert.equal(bytesToHex(src.id), c.sourceId);
     // A live template's source names no time: the binding's observe_after gives the hour.
-    const live = c.params.template === "hl.openInterest@1" ? hourSecs((c.params as { hour: string }).hour) : undefined;
+    const live = dataPointTimes(c.params).windowSecs ? dataPointTimes(c.params).readyAt : undefined;
     assert.deepEqual(recognizeSource(src.bytes, live)?.params, c.params);
     seen.add(c.params.template);
   }
   // Every template but the candle (golden in templates.test.ts) and CPI YoY (not in the catalog).
-  assert.deepEqual([...seen].sort(), ["bls.value@1", "fed.target@1", "hl.funding@1", "hl.openInterest@1", "rates.overnight@1", "treasury.yield@1"]);
+  assert.deepEqual([...seen].sort(), ["bls.value@1", "fed.target@1", "hl.funding@1", "hl.openInterest@1", "rates.overnight@1", "sky.savingsRate@1", "token.supply@1", "treasury.yield@1"]);
 });
 
 test("CPI YoY: one request for both years, one rounding, recognised; edits are not", () => {
@@ -100,8 +102,8 @@ test("parameters a market cannot use are refused with a reason", () => {
   ];
   for (const [raw, re] of bad) assert.throws(() => normalizeParams(raw), re, JSON.stringify(raw));
   assert.equal((normalizeParams({ template: "bls.value@1", series: "CPI", month: "2026-12" }) as { series: string }).series, "cpi");
-  assert.throws(() => checkThreshold("bls.cpiYoy@1", "2.85"), /at most 1 decimals/);
-  assert.equal(checkThreshold("hl.funding@1", " 0.0000125 "), "0.0000125");
+  assert.throws(() => checkThreshold({ template: "bls.cpiYoy@1", month: "2026-10" }, "2.85"), /at most 1 decimals/);
+  assert.equal(checkThreshold({ template: "hl.funding@1", coin: "BTC", hour: "2026-12-10T00" }, " 0.0000125 "), "0.0000125");
   const now = utc(2026, 12, 5, 12);
   assert.throws(() => checkOpenable(normalizeParams({ template: "bls.cpiYoy@1", month: "2026-10" }), now), /trading would close at 2026-11-10/);
   assert.throws(() => checkOpenable(normalizeParams({ template: "hl.funding@1", coin: "BTC", hour: "2027-02-01T00" }), now), /within 30 days/);
@@ -139,6 +141,28 @@ test("a spec on any template closes, settles and falls back by the template's ti
 test("every template has its info and at least one parameter", () => {
   for (const t of TEMPLATES) {
     assert.ok(t.title && t.description && t.params.length > 0, t.id);
-    assert.equal(t.value.type, "int256");
+    assert.ok(t.value.type === "int256" || t.value.type === "uint256", t.id);
   }
+});
+
+test("live on-chain templates: the value at the hour, an Ethereum window opening after its read lag", () => {
+  const sol = normalizeParams({ template: "token.supply@1", chain: "Solana", token: "usdc", hour: "2026-12-31T00" });
+  assert.deepEqual(sol, { template: "token.supply@1", chain: "solana", token: "USDC", hour: "2026-12-31T00" });
+  const at = hourSecs("2026-12-31T00");
+  assert.deepEqual(dataPointTimes(sol), { closesAt: at - 60, readyAt: at, fallbackDelaySecs: 86_400, windowSecs: 120 });
+  const eth = normalizeParams({ template: "token.supply@1", chain: "ethereum", token: "USDe", hour: "2026-12-31T00" });
+  assert.equal(dataPointTimes(eth).readyAt, at + 1200, "the finalized block 20 minutes before the round is the hour's");
+  assert.equal(dataPointTimes(eth).closesAt, at - 60);
+  assert.deepEqual(valueOf(sol), { type: "int256", decimals: 6, unit: "USDC" });
+  assert.deepEqual(valueOf(eth), { type: "uint256", decimals: 18, unit: "USDe" });
+  assert.throws(() => normalizeParams({ template: "token.supply@1", chain: "solana", token: "USDS", hour: "2026-12-31T00" }), /token must be one of USDC, USDT, PYUSD/);
+  assert.throws(() => checkThreshold(eth, "-1"), /non-negative/);
+  assert.equal(checkThreshold(eth, "4600000000.5"), "4600000000.5");
+  // The hour comes from the binding: observe_after less the lag, on the hour; anything else is not recognised.
+  const sky = normalizeParams({ template: "sky.savingsRate@1", product: "sUSDS", hour: "2027-01-01T00" });
+  const skyAt = hourSecs("2027-01-01T00");
+  assert.deepEqual(recognizeSource(buildSource(sky).bytes, skyAt + 1200)?.params, sky);
+  assert.equal(recognizeSource(buildSource(sky).bytes, skyAt), null);
+  assert.equal(recognizeSource(buildSource(sky).bytes), null);
+  assert.equal(describeParams(sky), "Sky Savings Rate (sUSDS) APY at 2027-01-01 00:00 UTC");
 });

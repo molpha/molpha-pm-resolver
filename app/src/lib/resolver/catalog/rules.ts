@@ -7,9 +7,10 @@
  *
  * Every template reads one fixed data point, and each has a time by which trading must stop
  * (`closesAt`): the candle's close, the funding settlement, the scheduled release of a statistic,
- * the FOMC statement. Most name the data point inside the source (dated templates). A live template
- * (open interest) reads the value at round time instead; its time is the binding's closing window
- * (`windowSecs`: only a round inside `[observe_after, observe_before]` counts). Nothing in a source says when its value becomes public, so the scheduled
+ * the FOMC statement. Most name the data point inside the source (dated templates). Live templates
+ * (open interest, stablecoin supply, the Sky savings rate) read the value at round time instead; their
+ * time is the binding's closing window (`windowSecs`: only a round inside `[observe_after,
+ * observe_before]` counts). Nothing in a source says when its value becomes public, so the scheduled
  * releases are calendars here. A release that is delayed only makes trading stop earlier than needed;
  * releases do not come early.
  */
@@ -127,8 +128,54 @@ export type HlOiCoin = keyof typeof HL_OI_COINS;
 /** A live template's closing window: rounds count only within this many seconds after `observe_after`. */
 export const LIVE_WINDOW_SECS = 120;
 
+export const TOKEN_SUPPLY = "token.supply@1";
+export const SKY_SAVINGS = "sky.savingsRate@1";
+
+/**
+ * Chains the live on-chain templates read, at Molpha Data's "final" profile. An Ethereum read is pinned
+ * to the block at the round's timestamp minus `lagSecs` (finalized, molpha-data `chains`), so a round
+ * signed `lagSecs` after the hour reads the state at the hour. Solana reads the finalized commitment at
+ * round time.
+ */
+export const LIVE_CHAINS = {
+  solana: { caip2: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", label: "Solana", lagSecs: 0 },
+  ethereum: { caip2: "eip155:1", label: "Ethereum", lagSecs: 1200 },
+} as const;
+export type LiveChain = keyof typeof LIVE_CHAINS;
+
+/**
+ * Stablecoins a supply market may read: the SPL mint or ERC-20 contract and its decimals, which Molpha
+ * Data reads once and writes into the source (checked on chain 2026-12-05). Only the issuer mints or
+ * burns them, so nobody else can move the value inside the window.
+ */
+export const SUPPLY_TOKENS = {
+  solana: {
+    USDC: { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
+    USDT: { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 },
+    PYUSD: { address: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6 },
+  },
+  ethereum: {
+    USDC: { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
+    USDT: { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
+    USDS: { address: "0xdc035d45d973e3ec169d2276ddab16f1e407384f", decimals: 18 },
+    USDe: { address: "0x4c9edd5852cd905f086c759e8383e09bff1e68b3", decimals: 18 },
+  },
+} as const satisfies Record<LiveChain, Record<string, { address: string; decimals: number }>>;
+export type SupplyToken = { [C in LiveChain]: keyof (typeof SUPPLY_TOKENS)[C] }[LiveChain];
+/** The tokens a chain's supply markets may read. */
+export const supplyTokens = (chain: LiveChain) => Object.keys(SUPPLY_TOKENS[chain]) as SupplyToken[];
+export const supplyToken = (chain: LiveChain, token: SupplyToken): { address: string; decimals: number } =>
+  (SUPPLY_TOKENS[chain] as Record<string, { address: string; decimals: number }>)[token]!;
+
+/** Sky savings products on Ethereum and the contract holding each per-second rate (molpha-data `savings.sky`). */
+export const SKY_PRODUCTS = {
+  susds: { label: "Sky Savings Rate (sUSDS)", to: "0xa3931d71877c0e7a3148cb7eb4463524fec27fbd", sig: "ssr()" },
+  sdai: { label: "DAI Savings Rate (sDAI)", to: "0x197e90f9fad81970ba7976f33cbd77088e5d7cf7", sig: "dsr()" },
+} as const;
+export type SkyProduct = keyof typeof SKY_PRODUCTS;
+
 /** Template ids, versioned: a change to what a template builds is a new id. */
-export const TEMPLATE_IDS = [HL_CANDLE_CLOSE, HL_FUNDING, HL_OPEN_INTEREST, BLS_VALUE, BLS_CPI_YOY, FED_TARGET, TREASURY_YIELD, OVERNIGHT_RATE] as const;
+export const TEMPLATE_IDS = [HL_CANDLE_CLOSE, HL_FUNDING, HL_OPEN_INTEREST, TOKEN_SUPPLY, SKY_SAVINGS, BLS_VALUE, BLS_CPI_YOY, FED_TARGET, TREASURY_YIELD, OVERNIGHT_RATE] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 /** The parameters of one data point, with the template that reads it. */
@@ -136,6 +183,8 @@ export type TemplateParams =
   | { template: typeof HL_CANDLE_CLOSE; coin: string; interval: HlInterval; candleStartMs: number }
   | { template: typeof HL_FUNDING; coin: string; hour: string }
   | { template: typeof HL_OPEN_INTEREST; coin: HlOiCoin; hour: string }
+  | { template: typeof TOKEN_SUPPLY; chain: LiveChain; token: SupplyToken; hour: string }
+  | { template: typeof SKY_SAVINGS; product: SkyProduct; hour: string }
   | { template: typeof BLS_VALUE; series: BlsSeries; month: string }
   | { template: typeof BLS_CPI_YOY; month: string }
   | { template: typeof FED_TARGET; meeting: string; bound: "upper" | "lower" }
@@ -147,7 +196,8 @@ export interface TemplateInfo {
   family: "crypto" | "macro" | "rates";
   title: string;
   description: string;
-  value: { type: "int256"; decimals: number; unit: string };
+  /** The signed value; a template whose value depends on its parameters gives a default here (see `valueOf`). */
+  value: { type: "int256" | "uint256"; decimals: number; unit: string };
   params: { name: string; description: string; values?: readonly string[] }[];
 }
 
@@ -188,6 +238,31 @@ export const TEMPLATES: readonly TemplateInfo[] = [
     params: [
       { name: "coin", description: "BTC, ETH or SOL.", values: Object.keys(HL_OI_COINS) },
       { name: "hour", description: "The UTC hour the value is read at, YYYY-MM-DDTHH: 2026-12-10T18 reads it between 18:00:00 and 18:02:00." },
+    ],
+  },
+  {
+    id: TOKEN_SUPPLY,
+    family: "crypto",
+    title: "Stablecoin supply",
+    description:
+      "The total supply of one stablecoin, in whole tokens, at the top of one UTC hour: a live value, so only a round signed in a 2-minute window settles the market. On Solana the mint's finalized supply is read within 2 minutes after the hour (the median of the nodes' reads). On Ethereum a round reads totalSupply() at the finalized block 20 minutes before it, so the window opens 20 minutes after the hour and reads the value at the hour. Trading closes a minute before the hour. Only the issuer mints or burns, so nobody else can move the value inside the window. If nobody resolves in the window, the fallback resolver settles it a day later.",
+    value: { type: "int256", decimals: 6, unit: "tokens" },
+    params: [
+      { name: "chain", description: "solana or ethereum.", values: Object.keys(LIVE_CHAINS) },
+      { name: "token", description: "USDC, USDT or PYUSD on Solana; USDC, USDT, USDS or USDe on Ethereum.", values: [...new Set(Object.values(SUPPLY_TOKENS).flatMap((t) => Object.keys(t)))] },
+      { name: "hour", description: "The UTC hour the supply is read at, YYYY-MM-DDTHH." },
+    ],
+  },
+  {
+    id: SKY_SAVINGS,
+    family: "rates",
+    title: "Sky savings rate",
+    description:
+      "The APY of the Sky Savings Rate (sUSDS) or the DAI Savings Rate (sDAI) on Ethereum, as a fraction (0.0375 is 3.75%), at the top of one UTC hour. Sky governance sets it, so nobody can move it inside the window. A round reads the rate at the finalized block 20 minutes before it, so the 2-minute window opens 20 minutes after the hour and reads the rate at the hour. Trading closes a minute before the hour; if nobody resolves in the window, the fallback resolver settles it a day later.",
+    value: { type: "uint256", decimals: 18, unit: "fraction" },
+    params: [
+      { name: "product", description: "susds (Sky Savings Rate) or sdai (DAI Savings Rate).", values: Object.keys(SKY_PRODUCTS) },
+      { name: "hour", description: "The UTC hour the rate is read at, YYYY-MM-DDTHH." },
     ],
   },
   {
@@ -250,6 +325,15 @@ export const TEMPLATES: readonly TemplateInfo[] = [
 ];
 
 export const templateInfo = (id: TemplateId): TemplateInfo => TEMPLATES.find((t) => t.id === id)!;
+
+/** The value one data point signs: the template's, or for a supply market the token's decimals and type. */
+export function valueOf(p: TemplateParams): TemplateInfo["value"] {
+  if (p.template === TOKEN_SUPPLY) {
+    // Molpha Data signs a Solana supply in tolerance mode (int256) and an EVM one in exact mode (uint256).
+    return { type: p.chain === "solana" ? "int256" : "uint256", decimals: supplyToken(p.chain, p.token).decimals, unit: p.token };
+  }
+  return templateInfo(p.template).value;
+}
 export const isTemplateId = (v: unknown): v is TemplateId => typeof v === "string" && (TEMPLATE_IDS as readonly string[]).includes(v);
 
 const str = (raw: Record<string, unknown>, k: string): string => {
@@ -310,6 +394,12 @@ export function normalizeParams(raw: Record<string, unknown>): TemplateParams {
     }
     case HL_OPEN_INTEREST:
       return { template: HL_OPEN_INTEREST, coin: oneOf(raw, "coin", Object.keys(HL_OI_COINS) as HlOiCoin[]), hour: utcHour(raw) };
+    case TOKEN_SUPPLY: {
+      const chain = oneOf(raw, "chain", Object.keys(LIVE_CHAINS) as LiveChain[]);
+      return { template: TOKEN_SUPPLY, chain, token: oneOf(raw, "token", supplyTokens(chain)), hour: utcHour(raw) };
+    }
+    case SKY_SAVINGS:
+      return { template: SKY_SAVINGS, product: oneOf(raw, "product", Object.keys(SKY_PRODUCTS) as SkyProduct[]), hour: utcHour(raw) };
     case BLS_VALUE: {
       const series = oneOf(raw, "series", Object.keys(BLS_SERIES) as BlsSeries[]);
       return { template: BLS_VALUE, series, month: month(raw, CPI_RELEASES) };
@@ -364,6 +454,14 @@ export function dataPointTimes(p: TemplateParams): DataPointTimes {
       const at = hourSecs(p.hour);
       return { closesAt: at - 60, readyAt: at, fallbackDelaySecs: DAY, windowSecs: LIVE_WINDOW_SECS };
     }
+    case TOKEN_SUPPLY:
+    case SKY_SAVINGS: {
+      // The value at the hour. An Ethereum round reads the block lagSecs before its own time, so its
+      // window opens lagSecs after the hour; trading still stops the minute before the hour.
+      const at = hourSecs(p.hour);
+      const lag = LIVE_CHAINS[p.template === SKY_SAVINGS ? "ethereum" : p.chain].lagSecs;
+      return { closesAt: at - 60, readyAt: at + lag, fallbackDelaySecs: DAY, windowSecs: LIVE_WINDOW_SECS };
+    }
     case BLS_VALUE:
     case BLS_CPI_YOY: {
       const release = CPI_RELEASES[p.month]!;
@@ -400,6 +498,8 @@ export function latestPublished(p: TemplateParams, nowSecs: number): TemplatePar
       return { ...p, hour: at(ms) };
     }
     case HL_OPEN_INTEREST:
+    case TOKEN_SUPPLY:
+    case SKY_SAVINGS:
       // The source names no time: previewing it reads the value now.
       return p;
     case BLS_VALUE:
@@ -432,6 +532,10 @@ export function describeParams(p: TemplateParams): string {
       return `${p.coin} funding paid ${p.hour.replace("T", " ")}:00 UTC`;
     case HL_OPEN_INTEREST:
       return `${p.coin} open interest on Hyperliquid at ${p.hour.replace("T", " ")}:00 UTC`;
+    case TOKEN_SUPPLY:
+      return `${p.token} supply on ${LIVE_CHAINS[p.chain].label} at ${p.hour.replace("T", " ")}:00 UTC`;
+    case SKY_SAVINGS:
+      return `${SKY_PRODUCTS[p.product].label} APY at ${p.hour.replace("T", " ")}:00 UTC`;
     case BLS_VALUE:
       return `CPI-U index, ${monthLabel(p.month)}`;
     case BLS_CPI_YOY:
@@ -445,11 +549,26 @@ export function describeParams(p: TemplateParams): string {
   }
 }
 
-/** Throws unless `threshold` is a decimal the template's value can equal (at most its decimals). */
-export function checkThreshold(id: TemplateId, threshold: string): string {
+/** A live market's name: what it reads and when ("BTC open interest", "at 2026-12-10 18:00 UTC"); null for dated templates. */
+export function liveNameParts(p: TemplateParams): [subject: string, when: string] | null {
+  if (!("hour" in p) || p.template === HL_FUNDING) return null;
+  const when = `at ${p.hour.replace("T", " ")}:00 UTC`;
+  switch (p.template) {
+    case HL_OPEN_INTEREST:
+      return [`${p.coin} open interest`, when];
+    case TOKEN_SUPPLY:
+      return [`${p.token} supply on ${LIVE_CHAINS[p.chain].label}`, when];
+    case SKY_SAVINGS:
+      return [p.product === "susds" ? "Sky Savings Rate APY" : "DAI Savings Rate APY", when];
+  }
+}
+
+/** Throws unless `threshold` is a decimal the data point's value can equal (at most its decimals; unsigned for uint256). */
+export function checkThreshold(p: TemplateParams, threshold: string): string {
   const t = threshold.trim();
-  const d = templateInfo(id).value.decimals;
-  if (!new RegExp(`^-?\\d+(\\.\\d{1,${d}})?$`).test(t)) throw new Error(`threshold: a decimal number with at most ${d} decimals`);
+  const { type, decimals: d } = valueOf(p);
+  const sign = type === "uint256" ? "" : "-?";
+  if (!new RegExp(`^${sign}\\d+(\\.\\d{1,${d}})?$`).test(t)) throw new Error(`threshold: a ${type === "uint256" ? "non-negative " : ""}decimal number with at most ${d} decimals`);
   return t;
 }
 

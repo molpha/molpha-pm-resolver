@@ -5,6 +5,7 @@
  * `recognizeSource`. Both are dependency-light so the app can carry byte-identical copies.
  */
 import { recognizeSource, type TemplateMatch } from "./catalog/build.js";
+import { valueOf } from "./catalog/rules.js";
 import type { BindingView } from "./programs.js";
 
 export * from "./catalog/build.js";
@@ -45,7 +46,8 @@ export function checkBinding(b: Pick<BindingView, "preimage" | "endTs" | "valueK
   if (b.endTs > match.closesAt) {
     issues.push(`trading closes at ${b.endTs}, after ${match.closesAt}, when the data point is fixed or published: the outcome is known while trading is open`);
   }
-  if (b.valueKind !== "int256") issues.push(`the binding reads the value as ${b.valueKind}, the template signs int256`);
+  const signs = valueOf(match.params).type;
+  if (b.valueKind !== signs) issues.push(`the binding reads the value as ${b.valueKind}, the template signs ${signs}`);
   if (b.voidValues.length > 0) issues.push("the binding has void values the template never signs");
   return { match, pinned: issues.length === 0, issues };
 }

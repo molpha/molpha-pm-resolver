@@ -1,11 +1,13 @@
 /**
- * Time-pinned sources for markets. Each reads one closed, fixed data point in exact mode, so every
- * round of it signs the same value and a cranker cannot shop for a side (README "Trust assumptions").
+ * Time-pinned sources for markets. A dated template reads one closed, fixed data point, so every round
+ * of it signs the same value and a cranker cannot shop for a side (README "Trust assumptions"); a live
+ * one is pinned by the binding's 2-minute closing window.
  *
  * The templates live in `catalog/` (byte-identical copies of `@molpha/pm-markets`' `sdk/src/catalog/`;
  * `catalog.test.ts` checks they have not drifted).
  */
 import { recognizeSource, type TemplateMatch } from "./catalog/build";
+import { valueOf } from "./catalog/rules";
 
 export { buildSource, hlCandleClose, recognizeSource, type TemplateMatch } from "./catalog/build";
 export { HL_INTERVAL_MS, type HlInterval } from "./catalog/rules";
@@ -50,7 +52,8 @@ export function checkPinned(b: {
   if (b.endTs > match.closesAt) {
     issues.push("Trading closes after the data point is fixed or published: the outcome is known while trading is open.");
   }
-  if (b.valueKind !== "int256") issues.push(`The binding reads the value as ${b.valueKind}; the template signs int256.`);
+  const signs = valueOf(match.params).type;
+  if (b.valueKind !== signs) issues.push(`The binding reads the value as ${b.valueKind}; the template signs ${signs}.`);
   if (b.voidValues.length > 0) issues.push("The binding has void values the template never signs.");
   return { pinned: issues.length === 0, issues, match };
 }

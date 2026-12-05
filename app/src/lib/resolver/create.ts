@@ -18,14 +18,14 @@ import { RESOLVER_PROGRAM_ID, type RuleOp } from "./programs";
 import { buildSource } from "./catalog/build";
 import {
   HL_CANDLE_CLOSE,
-  HL_OPEN_INTEREST,
   HL_INTERVAL_MS,
   MIN_LEAD_SECS,
   checkOpenable,
   checkThreshold,
   describeParams,
+  liveNameParts,
   normalizeParams,
-  templateInfo,
+  valueOf,
   type HlInterval,
   type TemplateParams,
 } from "./catalog/rules";
@@ -80,7 +80,8 @@ function fitName(desc: string, tail: string): string {
 
 /** The name's description and rule; a live template puts its hour after the threshold. */
 function nameParts(p: TemplateParams, op: RuleOp, threshold: string): [string, string] {
-  if (p.template === HL_OPEN_INTEREST) return [`${p.coin} open interest`, ` ${RULE_LABEL[op]} ${threshold} at ${p.hour.replace("T", " ")}:00 UTC?`];
+  const live = liveNameParts(p);
+  if (live) return [live[0], ` ${RULE_LABEL[op]} ${threshold} ${live[1]}?`];
   return [describeParams(p), ` ${RULE_LABEL[op]} ${threshold}?`];
 }
 
@@ -121,7 +122,7 @@ export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): Mar
   const params = normalizeParams(f.params);
   // Trading stops by the time the value is fixed or published; rounds read it once it is out.
   const times = checkOpenable(params, nowSecs);
-  const threshold = checkThreshold(params.template, f.threshold);
+  const threshold = checkThreshold(params, f.threshold);
   // The program's floor is 2 (`MIN_SIGNATURES_FLOOR`); devnet sells rounds of 3 or more.
   if (!Number.isInteger(f.minSignatures) || f.minSignatures < 2 || f.minSignatures > 64) {
     throw new Error("Minimum signatures: 2 to 64.");
@@ -147,7 +148,7 @@ export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): Mar
     fallbackAfter: observeAfter + times.fallbackDelaySecs,
     source: buildSource(params),
     ruleOp: f.op,
-    threshold: encodeInt256Decimal(threshold, templateInfo(params.template).value.decimals),
+    threshold: encodeInt256Decimal(threshold, valueOf(params).decimals), // a uint256 threshold is never negative: same bytes
     minSignatures: f.minSignatures,
     fallbackResolver: fallback,
     name,

@@ -13,13 +13,13 @@ import {
   checkThreshold,
   describeParams,
   HL_CANDLE_CLOSE,
-  HL_OPEN_INTEREST,
+  liveNameParts,
   HL_INTERVAL_MS,
   MARKET_INTERVALS,
   maxHorizonSecs,
   MIN_LEAD_SECS,
   normalizeParams,
-  templateInfo,
+  valueOf,
   type TemplateParams,
 } from "./catalog/rules.js";
 
@@ -80,7 +80,8 @@ function fitName(desc: string, tail: string): string {
 
 /** The name's description and rule; a live template puts its hour after the threshold. */
 function nameParts(p: TemplateParams, op: RuleOp, threshold: string): [string, string] {
-  if (p.template === HL_OPEN_INTEREST) return [`${p.coin} open interest`, ` ${RULE_LABEL[op]} ${threshold} at ${p.hour.replace("T", " ")}:00 UTC?`];
+  const live = liveNameParts(p);
+  if (live) return [live[0], ` ${RULE_LABEL[op]} ${threshold} ${live[1]}?`];
   return [describeParams(p), ` ${RULE_LABEL[op]} ${threshold}?`];
 }
 
@@ -135,7 +136,7 @@ export function templateMarketSpec(i: TemplateMarketInput, nowSecs: number): Mar
   const params = inputParams(i);
   if (!(RULE_OPS as readonly string[]).includes(i.op)) throw new Error(`op must be one of ${RULE_OPS.join(", ")}`);
   const times = checkOpenable(params, nowSecs);
-  const threshold = checkThreshold(params.template, i.threshold);
+  const threshold = checkThreshold(params, i.threshold);
   const minSignatures = i.minSignatures ?? DEFAULT_MIN_SIGNATURES;
   if (!Number.isInteger(minSignatures) || minSignatures < MIN_SIGNATURES_FLOOR || minSignatures > 64) {
     throw new Error(`minSignatures: ${MIN_SIGNATURES_FLOOR} to 64`);
@@ -158,7 +159,7 @@ export function templateMarketSpec(i: TemplateMarketInput, nowSecs: number): Mar
     fallbackAfter: observeAfter + times.fallbackDelaySecs,
     source: buildSource(params),
     ruleOp: i.op,
-    threshold: encodeInt256Decimal(threshold, templateInfoDecimals(params)),
+    threshold: encodeInt256Decimal(threshold, valueOf(params).decimals), // a uint256 threshold is never negative: same bytes
     minSignatures,
     fallbackResolver: i.fallbackResolver,
     name,
@@ -167,4 +168,3 @@ export function templateMarketSpec(i: TemplateMarketInput, nowSecs: number): Mar
   };
 }
 
-const templateInfoDecimals = (p: TemplateParams) => templateInfo(p.template).value.decimals;

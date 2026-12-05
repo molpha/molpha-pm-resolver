@@ -24,6 +24,9 @@ export const CLUSTER = (process.env.NEXT_PUBLIC_SOLANA_CLUSTER as Cluster) || "d
 /** True on mainnet-beta — gates the faucet and other devnet-only affordances. */
 export const IS_MAINNET = CLUSTER === "mainnet-beta";
 
+/** The Molpha gateway whose free source preview gives the builder a live value (CORS-open). */
+export const GATEWAY_URL = (process.env.NEXT_PUBLIC_GATEWAY_URL || "https://gateway.molpha.io").replace(/\/+$/, "");
+
 export const RPC_URL =
   process.env.NEXT_PUBLIC_RPC_URL ||
   (IS_MAINNET

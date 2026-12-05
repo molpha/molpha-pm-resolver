@@ -28,6 +28,8 @@ Templates (`template` in `create_market`, default `hl.candle.close@1`; definitio
 | `hl.candle.close@1` | One Hyperliquid perp candle's close, USD, 4 decimals | `coin`, `interval` (1h, 4h, 1d), `closesAt` | At the candle's close |
 | `hl.funding@1` | One perp's funding payment at the top of a UTC hour (for the hour before), a fraction per hour, 18 decimals | `coin`, `hour` (the payment time) | At the payment |
 | `hl.openInterest@1` | One perp's open interest read at the top of a UTC hour, in coins, 18 decimals (live: tolerance mode) | `coin` (SOL, BTC, ETH), `hour` (the reading time) | A minute before the hour; a round counts only until 2 minutes after it (`resolvableUntil`) |
+| `token.supply@1` | One stablecoin's total supply at the top of a UTC hour, whole tokens (Solana: int256, tolerance; Ethereum: uint256 at the token's decimals, exact) | `chain` (solana: USDC, USDT, PYUSD; ethereum: USDC, USDT, USDS, USDe), `token`, `hour` | A minute before the hour; the window is 2 minutes from the hour (Solana) or from 20 minutes after it (Ethereum reads the finalized block 20 minutes back) |
+| `sky.savingsRate@1` | Sky Savings Rate (sUSDS) or DAI Savings Rate (sDAI) APY at the top of a UTC hour, a fraction, uint256 18 decimals | `product` (susds, sdai), `hour` | A minute before the hour; the window opens 20 minutes after it |
 | `bls.value@1` | CPI-U index level (NSA, never revised) for one month, 6 decimals | `series` (cpi), `month` | 10 min before the scheduled 08:30 ET release |
 | `bls.cpiYoy@1` | CPI-U 12-month change for one month, percent, 1 decimal | `month` | 10 min before the scheduled 08:30 ET release |
 | `fed.target@1` | Upper or lower bound of the fed funds target range the day after an FOMC meeting, percent, 5 decimals | `meeting`, `bound` | 10 min before the 14:00 ET statement |
@@ -41,7 +43,7 @@ and the fallback resolver waits 3 days past it for these templates (1 day for Hy
 CPI YoY, each source is byte-identical to the Molpha Data catalog template it names
 (`fixtures/catalog_golden.json`).
 
-Open interest is a live value, so its market has a closing window: after `resolvableUntil`
+Open interest, stablecoin supply and the Sky savings rate are live values, so their markets have a closing window: after `resolvableUntil`
 `resolve_market` no longer buys a round (`window_closed`) and its status turns `closed`. A round
 signed by `resolvableUntil` and passed as `attestation` still settles it (the program bounds the
 round's timestamp, not the submission time); without one, only the fallback resolver can settle it,

@@ -19,6 +19,11 @@ import {
   HL_FUNDING,
   HL_INTERVAL_MS,
   HL_OPEN_INTEREST,
+  LIVE_CHAINS,
+  SKY_PRODUCTS,
+  SKY_SAVINGS,
+  SUPPLY_TOKENS,
+  TOKEN_SUPPLY,
   MARKET_INTERVALS,
   OVERNIGHT_RATE,
   OVERNIGHT_RATES,
@@ -68,7 +73,7 @@ export interface ComposeContext {
 const decimals = (id: TemplateId) => templateInfo(id).value.decimals;
 
 /** One `market` shape per template: its own parameters, then the rule. */
-function marketShape(template: TemplateId, props: Record<string, object>) {
+function marketShape(template: TemplateId, props: Record<string, object>, thresholdDecimals = `at most ${decimals(template)} decimals`) {
   return {
     type: "object",
     properties: {
@@ -76,7 +81,7 @@ function marketShape(template: TemplateId, props: Record<string, object>) {
       template: { const: template },
       ...props,
       op: { enum: [...OPS] },
-      threshold: { type: "string", description: `Decimal number, at most ${decimals(template)} decimals, no units or % sign` },
+      threshold: { type: "string", description: `Decimal number, ${thresholdDecimals}, no units or % sign` },
       note: { type: "string", description: "One short sentence on a reading you made (units, rounding, time zone, which month); empty if none" },
     },
     required: ["kind", "template", ...Object.keys(props), "op", "threshold", "note"],
@@ -103,6 +108,20 @@ export const COMPOSE_SCHEMA = {
       coin: { enum: [...COMPOSE_COINS] },
       hour: { type: "string", description: "The UTC hour the open interest is read at (HH:00), YYYY-MM-DDTHH" },
     }),
+    marketShape(
+      TOKEN_SUPPLY,
+      {
+        chain: { enum: Object.keys(LIVE_CHAINS) },
+        token: { enum: [...new Set(Object.values(SUPPLY_TOKENS).flatMap((t) => Object.keys(t)))] },
+        hour: { type: "string", description: "The UTC hour the supply is read at (HH:00), YYYY-MM-DDTHH" },
+      },
+      "whole tokens, at most 6 decimals (18 for USDS and USDe)",
+    ),
+    marketShape(
+      SKY_SAVINGS,
+      { product: { enum: Object.keys(SKY_PRODUCTS) }, hour: { type: "string", description: "The UTC hour the rate is read at (HH:00), YYYY-MM-DDTHH" } },
+      "a fraction (3.75% is 0.0375), at most 18 decimals",
+    ),
     marketShape(BLS_CPI_YOY, { month }),
     marketShape(BLS_VALUE, { series: { enum: Object.keys(BLS_SERIES) }, month }),
     marketShape(FED_TARGET, { meeting: { enum: [...FOMC_MEETINGS] }, bound: { enum: ["upper", "lower"] } }),
@@ -146,12 +165,14 @@ Templates:
 1. ${HL_CANDLE_CLOSE}: close price (USD) of one Hyperliquid perpetual candle. coin SOL, BTC or ETH; interval 1h, 4h or 1d. Candles start on the UTC grid (1h every hour, 4h at 00/04/08/12/16/20 UTC, 1d at 00:00 UTC) and close at start + interval. closesAt is the candle's close in UTC (ISO 8601), on that grid. Threshold: at most ${decimals(HL_CANDLE_CLOSE)} decimals. Within ${days(HL_CANDLE_CLOSE)} days.
 2. ${HL_FUNDING}: the funding rate one Hyperliquid perp settles at the top of one UTC hour, for the hour before it, as a fraction per hour (0.0000125 is 0.00125% per hour; positive means longs pay shorts). coin SOL, BTC or ETH; hour YYYY-MM-DDTHH (UTC) is the settlement: 2026-12-10T15 is the payment at 15:00 for 14:00-15:00, and trading closes at 15:00. "Funding for the 14:00 hour" therefore means hour 15. Threshold: at most ${decimals(HL_FUNDING)} decimals, as a fraction, not a percent. Within ${days(HL_FUNDING)} days.
 3. ${HL_OPEN_INTEREST}: the open interest of one Hyperliquid perp, in coins (BTC open interest in BTC, not USD), read once at the top of one UTC hour. coin SOL, BTC or ETH; hour YYYY-MM-DDTHH (UTC) is the reading time. Trading closes one minute before that hour; the value counts only if read within 2 minutes after it. Threshold: whole coins are fine, at most ${decimals(HL_OPEN_INTEREST)} decimals. Within ${days(HL_OPEN_INTEREST)} days. Other live metrics (TVL, volume, OI in USD, lending rates, other venues) are not supported.
-4. ${BLS_CPI_YOY}: U.S. CPI-U inflation, 12-month change in percent with one decimal (the headline figure, not seasonally adjusted). month is the reference month (the month the data is about, not the release month). Threshold: at most 1 decimal, in percent (3.1 means 3.1%).
-5. ${BLS_VALUE}: one month of the CPI-U index level (not seasonally adjusted, about 320-340); series is always "cpi". month is the reference month. The unemployment rate and payrolls are not supported (revised after first publication). Threshold: at most ${decimals(BLS_VALUE)} decimals.
-6. ${FED_TARGET}: the upper or lower bound of the federal funds target range, in percent, in effect the day after a scheduled FOMC meeting. meeting is the meeting's last day. Threshold: at most ${decimals(FED_TARGET)} decimals, in percent.
-7. ${TREASURY_YIELD}: U.S. Treasury par yield (Federal Reserve H.15) for one tenor (1M to 30Y) on one business day, percent. Trading on a day stops at 14:00 New York time that day. Threshold: at most ${decimals(TREASURY_YIELD)} decimals.
-8. ${OVERNIGHT_RATE}: the New York Fed's SOFR or EFFR for one business day, percent; it is published the next business day. Threshold: at most ${decimals(OVERNIGHT_RATE)} decimals.
-Macro and rates markets (4-8) close within ${days(BLS_VALUE)} days.
+4. ${TOKEN_SUPPLY}: the total supply of one stablecoin, in whole tokens (8000000000 is 8 billion), read at the top of one UTC hour. chain solana (USDC, USDT, PYUSD) or ethereum (USDC, USDT, USDS, USDe); "USDC supply" with no chain is ambiguous: ask. hour YYYY-MM-DDTHH (UTC) is the reading time; "on Dec 31" or "end of year" without an hour means 00:00 UTC of that day, say so in note. Trading closes one minute before that hour. Threshold: whole tokens, at most 6 decimals. Within ${days(TOKEN_SUPPLY)} days. Other tokens, chains and market caps are not supported.
+5. ${SKY_SAVINGS}: the APY of the Sky Savings Rate (product susds) or the DAI Savings Rate (product sdai) on Ethereum, as a fraction (3.75% is 0.0375), read at the top of one UTC hour; Sky governance sets it. hour as in 4. Threshold: a fraction, not a percent. Within ${days(SKY_SAVINGS)} days. Other savings or lending rates are not supported.
+6. ${BLS_CPI_YOY}: U.S. CPI-U inflation, 12-month change in percent with one decimal (the headline figure, not seasonally adjusted). month is the reference month (the month the data is about, not the release month). Threshold: at most 1 decimal, in percent (3.1 means 3.1%).
+7. ${BLS_VALUE}: one month of the CPI-U index level (not seasonally adjusted, about 320-340); series is always "cpi". month is the reference month. The unemployment rate and payrolls are not supported (revised after first publication). Threshold: at most ${decimals(BLS_VALUE)} decimals.
+8. ${FED_TARGET}: the upper or lower bound of the federal funds target range, in percent, in effect the day after a scheduled FOMC meeting. meeting is the meeting's last day. Threshold: at most ${decimals(FED_TARGET)} decimals, in percent.
+9. ${TREASURY_YIELD}: U.S. Treasury par yield (Federal Reserve H.15) for one tenor (1M to 30Y) on one business day, percent. Trading on a day stops at 14:00 New York time that day. Threshold: at most ${decimals(TREASURY_YIELD)} decimals.
+10. ${OVERNIGHT_RATE}: the New York Fed's SOFR or EFFR for one business day, percent; it is published the next business day. Threshold: at most ${decimals(OVERNIGHT_RATE)} decimals.
+Macro and rates markets (6-10) close within ${days(BLS_VALUE)} days.
 
 Calendars (reference month→release date, 08:30 New York time):
 - CPI: ${releases(CPI_RELEASES)}
@@ -203,7 +224,7 @@ export function draftFromModel(out: unknown, nowMs: number): ComposeResult {
     // The form's own checks (no Solana imports: this runs in a server route).
     const params = normalizeParams(raw);
     checkOpenable(params, Math.floor(nowMs / 1000));
-    const threshold = checkThreshold(params.template, str(o.threshold));
+    const threshold = checkThreshold(params, str(o.threshold));
     return { kind: "market", draft: { params, op, threshold, note: str(o.note).slice(0, 200) || null } };
   } catch (e) {
     return no(e instanceof Error ? e.message : String(e));

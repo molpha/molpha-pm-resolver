@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { web3 } from "@anchor-lang/core";
-import { allSignaturesValid, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, TEMPLATE_IDS, toBase64 } from "@molpha/pm-markets";
+import { allSignaturesValid, bindingFieldsFromSource, checkBinding, decodeWire, fromBase64, keypairMessageSigner, nextCandleStart, registryPda, signedWire, TEMPLATE_IDS, toBase64 } from "@molpha/pm-markets";
 import { notResolvable, resetCounters, windowClosed } from "./markets.js";
 import { harness, marketFixture, MINT, NOW, stubFetch, type Harness } from "./test-helpers.js";
 import { parseClosesAt, specFor, TOOL_NAMES } from "./tools.js";
@@ -415,6 +415,27 @@ describe("live markets (closing window)", () => {
     const same = await h.call("preview_market", oiArgs);
     assert.equal((same.value.duplicates as unknown[]).length, 1);
     assert.equal(h.rec.sent.length, 0);
+  });
+
+  test("stablecoin supply and the Sky rate: an Ethereum window opens 20 minutes after the hour; specs are pinned", () => {
+    const day = new Date((Math.floor(NOW / 86_400) + 2) * 86_400_000).toISOString().slice(0, 10);
+    const at = Date.parse(`${day}T00:00:00Z`) / 1000;
+    const cases = [
+      [{ template: "token.supply@1" as const, chain: "solana" as const, token: "usdc", hour: `${day}T00`, op: "gt" as const, threshold: "8000000000" }, at, "int256"],
+      [{ template: "token.supply@1" as const, chain: "ethereum" as const, token: "USDe", hour: `${day}T00`, op: "gt" as const, threshold: "4700000000.5" }, at + 1200, "uint256"],
+      [{ template: "sky.savingsRate@1" as const, product: "susds" as const, hour: `${day}T00`, op: "gte" as const, threshold: "0.0375" }, at + 1200, "uint256"],
+    ] as const;
+    for (const [args, observeAfter, kind] of cases) {
+      const spec = specFor(args, owner.publicKey, MINT, NOW);
+      assert.equal(spec.endTs, at - 60, args.template);
+      assert.equal(spec.observeAfter, observeAfter);
+      assert.equal(spec.observeBefore, observeAfter + 120);
+      assert.equal(bindingFieldsFromSource(spec.source).valueKind, kind);
+      const pin = checkBinding({ preimage: spec.source.bytes, endTs: spec.endTs, valueKind: kind, voidValues: [], observeAfter: spec.observeAfter, observeBefore: spec.observeBefore! });
+      assert.equal(pin.pinned, true, pin.issues.join("; "));
+    }
+    assert.throws(() => specFor({ template: "token.supply@1", chain: "solana", token: "USDS", hour: `${day}T00`, op: "gt", threshold: "1" }, owner.publicKey, MINT, NOW), /token must be one of/);
+    assert.throws(() => specFor({ template: "sky.savingsRate@1", product: "susds", hour: `${day}T00`, op: "gt", threshold: "-0.01" }, owner.publicKey, MINT, NOW), /non-negative/);
   });
 
   test("after the window only the fallback can settle: notResolvable names it, windowClosed is true", () => {

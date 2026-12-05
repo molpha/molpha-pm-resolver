@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { RPC_URL, USDC_MINT, solscanTxUrl } from "@/lib/constants";
+import { GATEWAY_URL, RPC_URL, USDC_MINT, solscanTxUrl } from "@/lib/constants";
 import {
   buildCreateLegacyTransactions,
   buildCreateTransaction,
@@ -30,15 +30,22 @@ import {
   HL_CANDLE_CLOSE,
   HL_OPEN_INTEREST,
   HL_INTERVAL_MS,
+  SKY_SAVINGS,
+  TOKEN_SUPPLY,
   dataPointTimes,
   normalizeParams,
   templateInfo,
+  valueOf,
   type BlsSeries,
   type HlInterval,
+  type LiveChain,
   type OvernightRate,
+  type SkyProduct,
+  type SupplyToken,
   type TemplateId,
   type Tenor,
 } from "@/lib/resolver/catalog/rules";
+import { buildSource } from "@/lib/resolver/catalog/build";
 import { bindingFieldsFromSource, marketAccounts } from "@/lib/resolver/market";
 import { RESOLVER_PROGRAM_ID, type RuleOp } from "@/lib/resolver/programs";
 import { v1Signer } from "@/lib/resolver/v1-signer";
@@ -61,6 +68,9 @@ export interface Fields {
   tenor: Tenor;
   rate: OvernightRate;
   date: string;
+  chain: LiveChain;
+  token: SupplyToken;
+  product: SkyProduct;
 }
 
 /** Keys the agent can set; the builder tags them until the creator changes them. */
@@ -93,6 +103,48 @@ function useHlCtxs() {
   });
 }
 
+/**
+ * The value a source would sign now, from the gateway's free preview of the same source: the builder's
+ * hint for the on-chain templates. An Ethereum read is the finalized block about 20 minutes back.
+ */
+export function useSourceNow(source: { canonical: string } | null) {
+  return useQuery<string | null>({
+    queryKey: ["source-now", source?.canonical],
+    enabled: !!source,
+    staleTime: 300_000,
+    queryFn: async () => {
+      const res = await fetch(`${GATEWAY_URL}/v1/source/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: JSON.parse(source!.canonical) }),
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { data?: { value?: { display?: unknown } } };
+      return typeof body.data?.value?.display === "string" ? body.data.value.display : null;
+    },
+  });
+}
+
+/** The source of raw template parameters, or null while they are incomplete. */
+function sourceOf(raw: Record<string, unknown>) {
+  try {
+    return buildSource(normalizeParams(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** The next 48 hours, then 00:00 UTC of each day up to 400 days: slow live values are asked about further out. */
+function liveHours(nowMs: number): string[] {
+  const hours = upcomingHours(nowMs, 48);
+  const day0 = Math.floor(nowMs / 86_400_000) + 3;
+  const days = Array.from({ length: 397 }, (_, i) => `${new Date((day0 + i) * 86_400_000).toISOString().slice(0, 10)}T00`);
+  return [...hours, ...days];
+}
+
+const EXAMPLE_SOLANA_USDC = sourceOf({ template: TOKEN_SUPPLY, chain: "solana", token: "USDC", hour: "2027-01-01T00" });
+const EXAMPLE_SUSDS = sourceOf({ template: SKY_SAVINGS, product: "susds", hour: "2027-01-01T00" });
+
 export type Choice = TimeChoice;
 
 export function useCreateForm() {
@@ -115,6 +167,9 @@ export function useCreateForm() {
     tenor: "10Y",
     rate: "sofr",
     date: "",
+    chain: "solana",
+    token: "USDC",
+    product: "susds",
   }));
   const [op, setOpState] = useState<RuleOp>("gt");
   const [threshold, setThresholdState] = useState("");
@@ -189,8 +244,9 @@ export function useCreateForm() {
   const nowSecs = Math.floor(nowMs / 1000);
   const choose = (k: "hour" | "month" | "meeting" | "date", candidates: readonly string[]): Choice =>
     chooseTime(candidates, fields[k], (v) => canOpen({ ...fields, template, [k]: v }, nowSecs));
+  const onChain = template === TOKEN_SUPPLY || template === SKY_SAVINGS;
   const choices = {
-    hours: choose("hour", upcomingHours(nowMs, 48)),
+    hours: choose("hour", onChain ? liveHours(nowMs) : upcomingHours(nowMs, 48)),
     months: choose("month", Object.keys(CPI_RELEASES)),
     meetings: choose("meeting", FOMC_MEETINGS),
     // From a few days back: an overnight rate for Friday is published, and can be traded until, Monday.
@@ -198,6 +254,18 @@ export function useCreateForm() {
   };
   const effective: Fields = { ...fields, hour: choices.hours.value, month: choices.months.value, meeting: choices.meetings.value, date: choices.dates.value };
   const rawParams = { ...effective, template };
+
+  // The on-chain templates' live value, for the hint and a first threshold (a source names no time).
+  const liveSource = onChain ? sourceOf(rawParams) : null;
+  const sourceNow = useSourceNow(liveSource);
+  const chainNow = onChain ? (sourceNow.data ?? undefined) : undefined;
+  useEffect(() => {
+    if (chainNow && Number(chainNow) > 0 && !threshold) {
+      setThresholdState(template === SKY_SAVINGS ? Number(chainNow).toFixed(4) : String(Math.round(Number(chainNow))));
+    }
+  }, [chainNow, threshold, template]);
+  const exampleUsdc = useSourceNow(EXAMPLE_SOLANA_USDC);
+  const exampleSusds = useSourceNow(EXAMPLE_SUSDS);
 
   const len = HL_INTERVAL_MS[fields.interval];
   const { interval, candleStartMs } = fields;
@@ -330,6 +398,14 @@ export function useCreateForm() {
     template,
     setTemplate,
     info: templateInfo(template),
+    /** The value's type, decimals and unit for the chosen parameters (a supply market's are the token's). */
+    value: (() => {
+      try {
+        return valueOf(normalizeParams(rawParams));
+      } catch {
+        return templateInfo(template).value;
+      }
+    })(),
     fields,
     set,
     choices,
@@ -354,6 +430,9 @@ export function useCreateForm() {
     mid,
     funding: ctxs.data?.funding,
     openInterest: ctxs.data?.openInterest,
+    chainNow,
+    solanaUsdcSupply: exampleUsdc.data ?? undefined,
+    susdsApy: exampleSusds.data ?? undefined,
     preview,
     agentSet,
     applyDraft,
