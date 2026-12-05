@@ -41,9 +41,11 @@ and the fallback resolver waits 3 days past it for these templates (1 day for Hy
 CPI YoY, each source is byte-identical to the Molpha Data catalog template it names
 (`fixtures/catalog_golden.json`).
 
-Open interest is a live value, so its market has a closing window: `resolve_market` refuses it after
-`resolvableUntil` (`window_closed`), its status turns `closed`, and only the fallback resolver can
-settle it, a day later. Inside the 2-minute window `resolve_market` pays for the round at once
+Open interest is a live value, so its market has a closing window: after `resolvableUntil`
+`resolve_market` no longer buys a round (`window_closed`) and its status turns `closed`. A round
+signed by `resolvableUntil` and passed as `attestation` still settles it (the program bounds the
+round's timestamp, not the submission time); without one, only the fallback resolver can settle it,
+a day later. Inside the 2-minute window `resolve_market` pays for the round at once
 instead of previewing first. Duplicates are matched on source, hour (`observe_after`) and rule.
 
 ## Tools

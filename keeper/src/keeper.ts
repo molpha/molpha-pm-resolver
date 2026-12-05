@@ -122,21 +122,17 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
     o.log(`${tag}: waiting ${b.observeAfter - nowSecs} s for observe_after`);
     return "waiting";
   }
-  const closed = windowClosed(b, nowSecs);
-  if (closed) {
-    o.log(`${tag}: ${closed}`);
+  const st = state.get(key);
+  const step = nextStep(b, st.attestation, nowSecs);
+  if (step.dropped) {
+    o.log(`${tag}: cached attestation unusable: ${step.dropped}`);
+    state.update(key, { attestation: undefined, lastError: step.dropped });
+  }
+  if (step.kind === "closed") {
+    o.log(`${tag}: ${step.why}`);
     return "window-closed";
   }
-  const st = state.get(key);
-  let att = st.attestation;
-  if (att) {
-    const pf = preflight(b, att, nowSecs);
-    if (!pf.ok) {
-      o.log(`${tag}: cached attestation unusable: ${pf.reason}`);
-      state.update(key, { attestation: undefined, lastError: pf.reason });
-      att = undefined;
-    }
-  }
+  let att = step.kind === "submit" ? step.attestation : undefined;
   if (!att) {
     if (st.roundsPaid >= c.cfg.maxRoundsPerMarket) {
       o.log(`${tag}: ${st.roundsPaid} paid rounds, MAX_ROUNDS_PER_MARKET reached; last error: ${st.lastError ?? "-"}`);
@@ -210,6 +206,28 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
  * Why no round can settle the market any more, or null. Rounds are stamped when they run, so once
  * `observe_before` has passed none taken now falls inside the window: paying for one would be waste.
  */
+export type NextStep =
+  | { kind: "submit"; attestation: GatewayAttestation; dropped?: undefined }
+  | { kind: "buy"; dropped?: string }
+  | { kind: "closed"; why: string; dropped?: string };
+
+/**
+ * For a market past observe_after: submit the cached round if it still passes preflight, else buy
+ * one, unless the closing window has passed. A round signed inside the window still settles the
+ * market after it closes (the program bounds the round's timestamp, not the submission time), so the
+ * cached round is tried first and only buying is refused. `dropped`: why a cached round was unusable.
+ */
+export function nextStep(b: Parameters<typeof preflight>[0] & Pick<BindingView, "observeBefore" | "fallbackAfter">, cached: GatewayAttestation | undefined, nowSecs: number): NextStep {
+  let dropped: string | undefined;
+  if (cached) {
+    const pf = preflight(b, cached, nowSecs);
+    if (pf.ok) return { kind: "submit", attestation: cached };
+    dropped = pf.reason;
+  }
+  const why = windowClosed(b, nowSecs);
+  return why ? { kind: "closed", why, dropped } : { kind: "buy", dropped };
+}
+
 export function windowClosed(b: Pick<BindingView, "observeBefore" | "fallbackAfter">, nowSecs: number): string | null {
   if (!b.observeBefore || nowSecs <= b.observeBefore) return null;
   const at = (t: number) => new Date(t * 1000).toISOString();

@@ -367,7 +367,10 @@ fn resolves_inside_the_window_including_its_last_second() {
     let c = l.env.funded(1);
     let ix = resolve_ix(&l, &c, l.att.clone());
     l.env.ok(&[ix], &[&c]);
-    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_YES
+    );
 }
 
 #[test]
@@ -386,10 +389,17 @@ fn rejects_a_round_after_the_window_and_only_the_fallback_settles() {
     l.env.set_time(fallback_after);
     expect_resolver_err(l.env.send(&[ix], &[&c]), E::ObservedTooLate);
     l.env.ok(
-        &[ix_fallback_resolve(&fb.pubkey(), l.market_id, OutcomeSide::Yes)],
+        &[ix_fallback_resolve(
+            &fb.pubkey(),
+            l.market_id,
+            OutcomeSide::Yes,
+        )],
         &[&fb],
     );
-    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_YES
+    );
 }
 
 #[test]
@@ -458,7 +468,10 @@ fn migrated_bindings_resolve_and_fall_back() {
         E::NotLegacyBinding,
     );
     l.env.ok(&[ix], &[&c]);
-    assert_eq!(l.env.market(&pdas(l.market_id).market).winning_side, WIN_YES);
+    assert_eq!(
+        l.env.market(&pdas(l.market_id).market).winning_side,
+        WIN_YES
+    );
 
     // Fallback path.
     let fb = Keypair::new();

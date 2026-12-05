@@ -874,7 +874,7 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
     {
       title: "Resolve a prediction market with a Molpha round",
       description:
-        "Settle a pinned market whose data point is out (from its resolvableFrom time), with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free (not inside a live market's 2-minute window, where it pays at once), pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, one before its resolvable-from time, and a live market after its resolvableUntil (window_closed: only the fallback resolver can settle it). Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
+        "Settle a pinned market whose data point is out (from its resolvableFrom time), with a threshold-signed Molpha round on its bound source. Either pass `attestation` (a round you already have, e.g. from @molpha/mcp's execute_x402_round run on describe_market's `source` and `signaturesRequiredToResolve`), or let this server buy one: it previews the source through the gateway for free (not inside a live market's 2-minute window, where it pays at once), pays one x402 round with OWNER_KEYPAIR (capped by MOLPHA_X402_MAX_PRICE_USDC and MOLPHA_X402_MAX_SPEND_PER_DAY_USDC), checks the round against the binding as the program will, and sends `resolve`. The program verifies the signature and decides the side itself; anyone may resolve, and the cranker gains nothing either way. Refuses an unpinned market, one already resolved, one before its resolvable-from time, and, after a live market's resolvableUntil, buying a round (window_closed): a round signed by resolvableUntil, passed as `attestation`, still settles it; otherwise only the fallback resolver can. Without OWNER_KEYPAIR, pass `owner` and an `attestation`: the resolve transaction comes back unsigned. `dryRun: true` previews and prices without paying.",
       inputSchema: {
         market: marketInput,
         attestation: z
@@ -893,8 +893,13 @@ function registerResolveMarket(server: McpServer, ctx: Context): void {
       const dryRun = dryRunOf(ctx, args.dryRun);
       const m = await loadMarket(ctx, args.market);
       requirePinned(m);
+      // After a closing window only buying is refused: a round signed inside it still settles the market
+      // (resolve bounds the round's timestamp, not the submission time), so a given one goes to checkRound.
       const why = notResolvable(m, ctx.now());
-      if (why) throw new MarketError(windowClosed(m, ctx.now()) ? "window_closed" : "market_not_resolvable", `Market ${m.summary.market} cannot be resolved: ${why}.`);
+      const closed = windowClosed(m, ctx.now());
+      if (why && !(closed && args.attestation !== undefined)) {
+        throw new MarketError(closed ? "window_closed" : "market_not_resolvable", `Market ${m.summary.market} cannot be resolved: ${why}.`);
+      }
       const signaturesRequired = await resolveQuorum(ctx, m);
       const base = { market: m.summary.market, rule: m.summary.rule, signaturesRequired };
 
