@@ -9,30 +9,18 @@ import type { MarketData } from "@/hooks/use-markets";
 import type { BindingView } from "@/lib/resolver/programs";
 import { RULE_SYMBOL } from "@/lib/resolver/create";
 import { checkPinned } from "@/lib/resolver/sources";
+import { HL_CANDLE_CLOSE, describeParams } from "@/lib/resolver/catalog/rules";
 import { solscanAccountUrl, solscanTxUrl } from "@/lib/constants";
 
 const fmtUtc = (secs: number) => new Date(secs * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 const short = (s: string, n = 6) => `${s.slice(0, n)}…${s.slice(-4)}`;
 
-/** Read the Hyperliquid request out of the stored source, for a human summary. */
+/** The stored source as JSON, and the decimals its output declares. */
 function describeSource(b: BindingView) {
   try {
     const src = parseCanonicalSource(b.preimage);
-    const doc = src.doc as unknown as {
-      inputs?: Record<string, { read?: { url?: string; body?: { text?: string } } }>;
-      output?: { decimals?: number | string };
-    };
-    const input = Object.values(doc.inputs ?? {})[0]?.read;
-    const req = input?.body?.text ? (JSON.parse(input.body.text) as { req?: { coin?: string; interval?: string; startTime?: number; endTime?: number } }).req : undefined;
-    return {
-      json: JSON.stringify(src.doc, null, 2),
-      decimals: Number(doc.output?.decimals ?? 0),
-      url: input?.url,
-      coin: req?.coin,
-      interval: req?.interval,
-      start: req?.startTime,
-      end: req?.endTime,
-    };
+    const doc = src.doc as unknown as { output?: { decimals?: number | string } };
+    return { json: JSON.stringify(src.doc, null, 2), decimals: Number(doc.output?.decimals ?? 0) };
   } catch {
     return null;
   }
@@ -53,7 +41,8 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
   const b = market.binding;
   const src = useMemo(() => describeSource(b), [b]);
   const pin = useMemo(() => checkPinned(b), [b]);
-  const decimals = src?.decimals ?? 0;
+  const decimals = pin.match?.decimals ?? src?.decimals ?? 0;
+  const candle = pin.match?.params.template === HL_CANDLE_CLOSE ? pin.match.params : null;
   const { data: event, isLoading } = useResolution(b.address, market.resolved);
   const now = Math.floor(Date.now() / 1000);
   const threshold = formatValue(b, b.ruleThreshold, decimals);
@@ -74,7 +63,7 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
       <div className="flex items-center justify-between gap-[12px] flex-wrap">
         <div className="text-caption">RESOLUTION · MOLPHA</div>
         <div className="flex items-center gap-[6px]">
-          <span title={pin.pinned ? "The stored source re-derives byte for byte from the Hyperliquid candle template." : pin.issues.join(" ")}>
+          <span title={pin.pinned ? `The stored source re-derives byte for byte from the ${pin.match!.template} template.` : pin.issues.join(" ")}>
             <Badge variant={pin.pinned ? "default" : "no"}>{pin.pinned ? "Pinned source" : "Unvetted source"}</Badge>
           </span>
           {status}
@@ -82,18 +71,23 @@ export function ResolutionPanel({ market }: { market: MarketData }) {
       </div>
 
       <p className="text-[13px] text-text leading-[1.6]">
-        YES if the{" "}
-        <span className="text-text-hi font-mono">
-          {src?.coin ?? "?"} {src?.interval ?? ""}
-        </span>{" "}
-        Hyperliquid candle
-        {src?.start != null && src.end != null && (
+        {candle ? (
           <>
-            {" "}from <span className="font-mono">{fmtUtc(src.start / 1000)}</span> to{" "}
-            <span className="font-mono">{fmtUtc((src.end + 1) / 1000)}</span>
+            YES if the{" "}
+            <span className="text-text-hi font-mono">
+              {candle.coin} {candle.interval}
+            </span>{" "}
+            Hyperliquid candle from <span className="font-mono">{fmtUtc(candle.candleStartMs / 1000)}</span> to{" "}
+            <span className="font-mono">{fmtUtc(pin.match!.closesAt)}</span> closes{" "}
           </>
-        )}{" "}
-        closes <span className="text-text-hi font-mono">{RULE_SYMBOL[b.ruleOp]} {threshold}</span>, as signed by at least{" "}
+        ) : pin.match ? (
+          <>
+            YES if <span className="text-text-hi font-mono">{describeParams(pin.match.params)}</span> is{" "}
+          </>
+        ) : (
+          <>YES if the value the stored source reads is </>
+        )}
+        <span className="text-text-hi font-mono">{RULE_SYMBOL[b.ruleOp]} {threshold}</span>, as signed by at least{" "}
         <span className="text-text-hi font-mono">{b.minSignatures}</span> Molpha nodes. Anyone can submit that attestation;
         the resolver program checks the source, the signatures, the timestamp and the rule before it settles.
       </p>

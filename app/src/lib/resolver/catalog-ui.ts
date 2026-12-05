@@ -1,0 +1,218 @@
+/**
+ * What the create page shows about each template: short labels, the next data point a market can
+ * open on, example questions, and calendar quick replies for the agent's questions. Pure, from
+ * `catalog/rules.ts`; no Solana imports.
+ */
+import {
+  BLS_CPI_YOY,
+  BLS_VALUE,
+  CPI_RELEASES,
+  EMPLOYMENT_RELEASES,
+  FED_TARGET,
+  FOMC_MEETINGS,
+  HL_CANDLE_CLOSE,
+  HL_FUNDING,
+  HL_INTERVAL_MS,
+  MIN_LEAD_SECS,
+  OVERNIGHT_RATE,
+  TREASURY_YIELD,
+  checkOpenable,
+  dataPointTimes,
+  normalizeParams,
+  type TemplateId,
+  type TemplateInfo,
+  type TemplateParams,
+} from "./catalog/rules";
+
+export const TEMPLATE_LABEL: Record<TemplateId, string> = {
+  "hl.candle.close@1": "Candle close price",
+  "hl.funding@1": "Funding rate",
+  "bls.cpiYoy@1": "CPI inflation, YoY",
+  "bls.value@1": "CPI index / unemployment",
+  "fed.target@1": "Fed funds target",
+  "treasury.yield@1": "Treasury yield",
+  "rates.overnight@1": "SOFR / EFFR",
+};
+
+export const FAMILY_LABEL: Record<TemplateInfo["family"], string> = {
+  crypto: "Crypto · Hyperliquid",
+  macro: "Macro · BLS",
+  rates: "Rates · Fed, Treasury, NY Fed",
+};
+
+/** One line on what the template takes and how far ahead it can close. */
+export const TEMPLATE_LIMITS: Record<TemplateId, string> = {
+  "hl.candle.close@1": "SOL, BTC or ETH · 1h, 4h or 1d candle · closes within 30 days",
+  "hl.funding@1": "SOL, BTC or ETH · one UTC hour, as a fraction per hour · within 30 days",
+  "bls.cpiYoy@1": "Headline %, 1 decimal · closes 10 min before the 08:30 ET release",
+  "bls.value@1": "CPI-U index level or unemployment rate · one month as first published",
+  "fed.target@1": "Upper or lower bound after a scheduled FOMC meeting",
+  "treasury.yield@1": "1M to 30Y par yield (H.15) for one business day",
+  "rates.overnight@1": "One business day, published the next morning",
+};
+
+/** What the agent refuses, for the "won't build" strip. */
+export const WONT_BUILD = ["“touches 80 this week”", "price ranges", "averages", "other coins", "sports, elections", "social media"];
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthName = (m: string) => `${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+const shortDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+function openable(raw: Record<string, unknown>, nowSecs: number): TemplateParams | null {
+  try {
+    const p = normalizeParams(raw);
+    checkOpenable(p, nowSecs);
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+/** Weekdays from `days` back to `n` ahead, as YYYY-MM-DD. */
+function weekdays(nowSecs: number, back: number, n: number): string[] {
+  const out: string[] = [];
+  const day0 = Math.floor(nowSecs / 86_400) * 86_400_000;
+  for (let i = -back; i < n; i++) {
+    const ms = day0 + i * 86_400_000;
+    if (![0, 6].includes(new Date(ms).getUTCDay())) out.push(isoDay(ms));
+  }
+  return out;
+}
+
+/** The first data point of each template a market can open on now (default parameters for the rest). */
+export function nextDataPoint(id: TemplateId, nowSecs: number): TemplateParams | null {
+  switch (id) {
+    case HL_CANDLE_CLOSE: {
+      const len = HL_INTERVAL_MS["1h"];
+      let start = Math.floor((nowSecs * 1000) / len) * len;
+      while ((start + len) / 1000 < nowSecs + MIN_LEAD_SECS) start += len;
+      return openable({ template: id, coin: "SOL", interval: "1h", candleStartMs: start }, nowSecs);
+    }
+    case HL_FUNDING:
+      for (let h = 0; h < 3; h++) {
+        const p = openable({ template: id, coin: "BTC", hour: new Date((Math.floor(nowSecs / 3600) + h) * 3_600_000).toISOString().slice(0, 13) }, nowSecs);
+        if (p) return p;
+      }
+      return null;
+    case BLS_CPI_YOY:
+      return firstOf(Object.keys(CPI_RELEASES).map((month) => ({ template: id, month })), nowSecs);
+    case BLS_VALUE:
+      return firstOf(Object.keys(EMPLOYMENT_RELEASES).map((month) => ({ template: id, series: "unemployment", month })), nowSecs);
+    case FED_TARGET:
+      return firstOf(FOMC_MEETINGS.map((meeting) => ({ template: id, meeting, bound: "upper" })), nowSecs);
+    case TREASURY_YIELD:
+      return firstOf(weekdays(nowSecs, 0, 10).map((date) => ({ template: id, tenor: "10Y", date })), nowSecs);
+    case OVERNIGHT_RATE:
+      return firstOf(weekdays(nowSecs, 4, 10).map((date) => ({ template: id, rate: "sofr", date })), nowSecs);
+  }
+}
+
+function firstOf(raws: Record<string, unknown>[], nowSecs: number): TemplateParams | null {
+  for (const r of raws) {
+    const p = openable(r, nowSecs);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** The next data point in a few words, for a template card ("Nov 2026 CPI, out Dec 10"). */
+export function nextLabel(p: TemplateParams | null): string {
+  if (!p) return "Nothing scheduled can open now";
+  const close = dataPointTimes(p).closesAt * 1000;
+  const at = new Date(close).toISOString().slice(11, 16);
+  switch (p.template) {
+    case HL_CANDLE_CLOSE:
+      return `Next: SOL 1h candle closing ${at} UTC`;
+    case HL_FUNDING:
+      return `Next: the ${p.hour.slice(11)}:00 UTC funding hour`;
+    case BLS_CPI_YOY:
+      return `Next: ${monthName(p.month)} CPI, out ${shortDay(CPI_RELEASES[p.month]!)}`;
+    case BLS_VALUE:
+      return `Next jobs report: ${monthName(p.month)}, out ${shortDay(EMPLOYMENT_RELEASES[p.month]!)}`;
+    case FED_TARGET:
+      return `Next: the ${shortDay(p.meeting)} FOMC meeting`;
+    case TREASURY_YIELD:
+      return `Next: ${shortDay(p.date)}, trading to ${at} UTC`;
+    case OVERNIGHT_RATE:
+      return `Next: ${shortDay(p.date)}'s rate, trading to ${shortDay(isoDay(close))} ${at} UTC`;
+  }
+}
+
+/** Live prices for the crypto examples, when known. */
+export interface LiveHints {
+  mids?: Record<string, string>;
+}
+
+const roundTo = (x: number, step: number) => Math.round(x / step) * step;
+
+/** An example market per template, on its next data point so it can open now: the question and its fields. */
+export interface ExampleMarket {
+  question: string;
+  params: TemplateParams;
+  op: "gt" | "gte" | "lt" | "lte";
+  /** Empty when the threshold depends on a live price that is not known yet. */
+  threshold: string;
+}
+
+export function exampleMarket(id: TemplateId, nowSecs: number, live: LiveHints = {}): ExampleMarket | null {
+  const p = nextDataPoint(id, nowSecs);
+  if (!p) return null;
+  const ex = (question: string, op: ExampleMarket["op"], threshold: string): ExampleMarket => ({ question, params: p, op, threshold });
+  switch (p.template) {
+    case HL_CANDLE_CLOSE: {
+      const mid = Number(live.mids?.SOL);
+      const at = new Date(dataPointTimes(p).closesAt * 1000).toISOString().slice(11, 16);
+      if (mid > 0) {
+        const t = roundTo(mid, 0.5).toFixed(1);
+        return ex(`Will SOL close above ${t} at ${at} UTC?`, "gt", t);
+      }
+      return ex(`Will SOL's 1h candle close higher than now at ${at} UTC?`, "gt", "");
+    }
+    case HL_FUNDING:
+      return ex(`Will BTC funding be negative for the ${p.hour.slice(11)}:00 UTC hour?`, "lt", "0");
+    case BLS_CPI_YOY:
+      return ex(`Will ${monthName(p.month)} CPI inflation be at least 3.0%?`, "gte", "3.0");
+    case BLS_VALUE:
+      return ex(`Will the ${monthName(p.month)} unemployment rate be above 4.5%?`, "gt", "4.5");
+    case FED_TARGET:
+      return ex(`Will the Fed's upper bound be below 3.75% after the ${shortDay(p.meeting)} meeting?`, "lt", "3.75");
+    case TREASURY_YIELD:
+      return ex(`Will the 10-year Treasury yield be above 4.25% on ${shortDay(p.date)}?`, "gt", "4.25");
+    case OVERNIGHT_RATE:
+      return ex(`Will SOFR be below 3.9% on ${shortDay(p.date)}?`, "lt", "3.9");
+  }
+}
+
+/** The example question alone. */
+export function exampleQuestion(id: TemplateId, nowSecs: number, live: LiveHints = {}): string | null {
+  return exampleMarket(id, nowSecs, live)?.question ?? null;
+}
+
+/** Calendar answers to an agent question about this template: the next few openable data points. */
+export function quickReplies(id: TemplateId | null, nowSecs: number): { label: string; reply: string }[] {
+  const take = (raws: Record<string, unknown>[]) => raws.map((r) => openable(r, nowSecs)).filter((p): p is TemplateParams => p !== null).slice(0, 3);
+  switch (id) {
+    case BLS_CPI_YOY:
+    case BLS_VALUE: {
+      const cal = id === BLS_CPI_YOY ? CPI_RELEASES : EMPLOYMENT_RELEASES;
+      return take(Object.keys(cal).map((month) => ({ template: id, series: "unemployment", month }))).map((p) => {
+        const m = (p as { month: string }).month;
+        return { label: `${monthName(m)} · out ${shortDay(cal[m]!)}`, reply: `The ${monthName(m)} data` };
+      });
+    }
+    case FED_TARGET:
+      return take(FOMC_MEETINGS.map((meeting) => ({ template: id, meeting, bound: "upper" }))).map((p) => {
+        const m = (p as { meeting: string }).meeting;
+        return { label: `${shortDay(m)} meeting`, reply: `After the ${m} meeting` };
+      });
+    case TREASURY_YIELD:
+    case OVERNIGHT_RATE:
+      return take(weekdays(nowSecs, id === OVERNIGHT_RATE ? 4 : 0, 10).map((date) => ({ template: id, tenor: "10Y", rate: "sofr", date }))).map((p) => {
+        const d = (p as { date: string }).date;
+        return { label: shortDay(d), reply: `For ${d}` };
+      });
+    default:
+      return [];
+  }
+}

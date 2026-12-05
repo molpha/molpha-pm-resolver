@@ -28,6 +28,12 @@ status byte at offset 203):
    `resolve` with a compute limit (250k by default; measured ~73k), and send only if the simulation
    is clean.
 
+Nothing here depends on the template. Each template sets `observe_after` to when its value is
+published (a minute after a candle's close; 08:35 ET on a BLS release day; the morning after the
+NY Fed publishes a new target range, SOFR or EFFR; the afternoon after H.15 carries a yield), so the
+keeper waits for it. A preview that fails because the value is not out yet, or because the Fed's
+H.15 download fails a date's first request, costs nothing and is retried on the next pass.
+
 ## Market creation helper
 
 Market building lives in `@molpha/pm-markets` (`../sdk`), which the keeper links (`link:../sdk`,

@@ -1,6 +1,6 @@
 /**
- * The create flow behind `/create`: form inputs → `MarketSpec` (same rules as
- * `keeper/src/create-market.ts`), then build, simulate, sign and send one v1 transaction.
+ * The create flow behind `/create`: form inputs → `MarketSpec` (same rules as `templateMarketSpec`
+ * in `@molpha/pm-markets`), then build, simulate, sign and send one v1 transaction.
  */
 import { web3 } from "@anchor-lang/core";
 import { encodeInt256Decimal } from "@molpha/sdk";
@@ -10,14 +10,26 @@ import {
   createMarketLegacyTransactions,
   createMarketV1Message,
   depositLiquidityInstruction,
+  MIN_SETTLE_SECS,
   resolverProgram,
   type MarketSpec,
 } from "./market";
 import { RESOLVER_PROGRAM_ID, type RuleOp } from "./programs";
-import { hlCandleClose } from "./sources";
-import { HL_INTERVAL_MS, MIN_LEAD_SECS, checkCandle, checkThreshold, type HlInterval } from "./template";
+import { buildSource } from "./catalog/build";
+import {
+  HL_CANDLE_CLOSE,
+  HL_INTERVAL_MS,
+  MIN_LEAD_SECS,
+  checkOpenable,
+  checkThreshold,
+  describeParams,
+  normalizeParams,
+  templateInfo,
+  type HlInterval,
+  type TemplateParams,
+} from "./catalog/rules";
 
-export { MARKET_INTERVALS, MIN_LEAD_SECS } from "./template";
+export { MARKET_INTERVALS, MIN_LEAD_SECS } from "./catalog/rules";
 
 export const RULE_LABEL: Record<RuleOp, string> = {
   gt: "above",
@@ -29,11 +41,10 @@ export const RULE_LABEL: Record<RuleOp, string> = {
 export const RULE_SYMBOL: Record<RuleOp, string> = { gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=" };
 
 export interface CreateForm {
-  coin: string;
-  interval: HlInterval;
-  candleStartMs: number;
+  /** Template parameters as the form holds them (`template` plus its fields); `normalizeParams` checks them. */
+  params: Record<string, unknown>;
   op: RuleOp;
-  /** Decimal string, 4 decimals at most. */
+  /** Decimal string, at most the template's decimals. */
   threshold: string;
   minSignatures: number;
   fallback: string;
@@ -52,8 +63,36 @@ export function nextCandleStart(interval: HlInterval, nowMs = Date.now()): numbe
   return start;
 }
 
-export function defaultName(f: Pick<CreateForm, "coin" | "interval" | "op" | "threshold">): string {
-  return `${f.coin} ${f.interval} close ${RULE_LABEL[f.op]} ${f.threshold}?`.slice(0, 64);
+/** The question when the creator leaves it empty; 64 bytes at most (pm-AMM's name). */
+export function defaultName(p: TemplateParams, op: RuleOp, threshold: string): string {
+  let name = p.template === HL_CANDLE_CLOSE ? `${p.coin} ${p.interval} close ${RULE_LABEL[op]} ${threshold}?` : `${describeParams(p)} ${RULE_LABEL[op]} ${threshold}?`;
+  while (new TextEncoder().encode(name).length > 64) name = name.slice(0, -1);
+  return name;
+}
+
+/** Whether a market on these raw parameters can open at `nowSecs` (closes far enough ahead, within the horizon). */
+export function canOpen(raw: Record<string, unknown>, nowSecs: number): boolean {
+  try {
+    checkOpenable(normalizeParams(raw), nowSecs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The next `n` UTC hours (`YYYY-MM-DDTHH`) from the current one. */
+export function upcomingHours(nowMs: number, n: number): string[] {
+  const first = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  return Array.from({ length: n }, (_, i) => new Date(first + i * 3_600_000).toISOString().slice(0, 13));
+}
+
+/** The next `n` weekdays (`YYYY-MM-DD`) from today (UTC). */
+export function upcomingWeekdays(nowMs: number, n: number): string[] {
+  const out: string[] = [];
+  for (let d = Math.floor(nowMs / 86_400_000) * 86_400_000; out.length < n; d += 86_400_000) {
+    if (![0, 6].includes(new Date(d).getUTCDay())) out.push(new Date(d).toISOString().slice(0, 10));
+  }
+  return out;
 }
 
 export function randomMarketId(): bigint {
@@ -64,28 +103,34 @@ export function randomMarketId(): bigint {
 
 /** Validate the form and turn it into a spec; throws a user-facing message. */
 export function buildSpec(f: CreateForm, marketId: bigint, nowSecs: number): MarketSpec {
-  const endTs = checkCandle(f.interval, f.candleStartMs, nowSecs);
-  checkThreshold(f.threshold);
+  const params = normalizeParams(f.params);
+  // Trading stops by the time the value is fixed or published; rounds read it once it is out.
+  const times = checkOpenable(params, nowSecs);
+  const threshold = checkThreshold(params.template, f.threshold);
   // The program's floor is 2 (`MIN_SIGNATURES_FLOOR`); devnet sells rounds of 3 or more.
   if (!Number.isInteger(f.minSignatures) || f.minSignatures < 2 || f.minSignatures > 64) {
     throw new Error("Minimum signatures: 2 to 64.");
   }
-  if (!f.fallback.trim()) throw new Error("Connect a wallet (it becomes the fallback resolver) or enter one under Advanced.");
+  if (!f.fallback.trim()) throw new Error("Connect a wallet (it becomes the fallback resolver) or enter one under Market settings.");
   let fallback: web3.PublicKey;
   try {
     fallback = new web3.PublicKey(f.fallback.trim());
   } catch {
     throw new Error("Fallback resolver: not a valid address.");
   }
-  const name = f.name.trim() || defaultName(f);
+  const name = f.name.trim() || defaultName(params, f.op, threshold);
   if (new TextEncoder().encode(name).length > 64) throw new Error("Question: 64 bytes at most.");
   if (f.priceBps < 100 || f.priceBps > 9900) throw new Error("Initial YES price: 1% to 99%.");
+  const endTs = times.closesAt;
+  const observeAfter = Math.max(times.readyAt, endTs + MIN_SETTLE_SECS);
   return {
     marketId,
     endTs,
-    source: hlCandleClose(f.coin, f.interval, f.candleStartMs),
+    observeAfter,
+    fallbackAfter: observeAfter + times.fallbackDelaySecs,
+    source: buildSource(params),
     ruleOp: f.op,
-    threshold: encodeInt256Decimal(f.threshold.trim(), 4),
+    threshold: encodeInt256Decimal(threshold, templateInfo(params.template).value.decimals),
     minSignatures: f.minSignatures,
     fallbackResolver: fallback,
     name,

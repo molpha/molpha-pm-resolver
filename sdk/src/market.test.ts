@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { web3 } from "@anchor-lang/core";
+import { web3, type BorshInstructionCoder } from "@anchor-lang/core";
 import { createKeyPairFromBytes, getAddressFromPublicKey, signBytes } from "@solana/kit";
 import { buildCreateMarket, createMarketV1Message, V1_MAX_TRANSACTION_SIZE } from "./market.js";
 import { resolverProgram } from "./programs.js";
@@ -88,3 +88,24 @@ test("lastClosedCandleStart is the candle that closed at or before now", () => {
   assert.equal(lastClosedCandleStart("1d", 3 * 24 * h + 5), 2 * 24 * h);
 });
 
+
+test("every template's create encodes its whole preimage (past Anchor's 1000-byte buffer) and fits one v1 transaction", async () => {
+  const program = resolverProgram(conn);
+  const now = 1_796_400_000; // 2026-12-04 16:00 UTC
+  const params = [
+    { template: "hl.funding@1", coin: "BTC", hour: "2026-12-05T00" },
+    { template: "bls.value@1", series: "unemployment", month: "2026-12" },
+    { template: "bls.cpiYoy@1", month: "2026-11" },
+    { template: "fed.target@1", meeting: "2026-12-09", bound: "upper" },
+    { template: "treasury.yield@1", tenor: "10Y", date: "2026-12-07" },
+    { template: "rates.overnight@1", rate: "sofr", date: "2026-12-07" },
+  ] as const;
+  for (const p of params) {
+    const spec = templateMarketSpec({ op: "gt", threshold: "1", params: p, fallbackResolver: GOLDEN_FALLBACK, collateralMint: GOLDEN_MINT, marketId: 41n, name: "x".repeat(64) }, now);
+    const { instructions, size } = await createMarketV1Message(program, GOLDEN_CREATOR, spec, blockhash);
+    const decoded = (program.coder.instruction as BorshInstructionCoder).decode(Buffer.from(instructions[0]!.data)) as { name: string; data: { args: { sourcePreimage: Buffer } } };
+    assert.equal(decoded.name, "initBinding", p.template);
+    assert.deepEqual(Uint8Array.from(decoded.data.args.sourcePreimage), spec.source.bytes, p.template);
+    assert.ok(size <= V1_MAX_TRANSACTION_SIZE, `${p.template}: ${size} B`);
+  }
+});

@@ -10,6 +10,7 @@ import {
   bindingWarnings,
   boundSource,
   coalitionKeyFor,
+  describeParams,
   keypairMessageSigner,
   payX402Round,
   planX402Round,
@@ -17,6 +18,7 @@ import {
   previewBoundSource,
   quoteX402Round,
   readX402Pricing,
+  recognizeSource,
   type GatewayAttestation,
 } from "@molpha/pm-markets";
 import type { Client } from "./client.js";
@@ -138,7 +140,8 @@ async function handle(c: Client, state: StateFile, b: BindingView, marketData: B
       state.update(key, { lastError: pv.reason });
       return "preview-failed";
     }
-    o.log(`${tag}: preview ${pv.display}`);
+    const match = recognizeSource(b.preimage);
+    o.log(`${tag}: preview ${match ? `${describeParams(match.params)} = ` : ""}${pv.display}`);
     const got = await payRound(c, state, b, src, o);
     if (typeof got === "string") {
       o.log(`${tag}: ${got}`);

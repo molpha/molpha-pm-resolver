@@ -20,7 +20,13 @@ test("recognizeSource round-trips every interval and a few coins", () => {
       const len = HL_INTERVAL_MS[interval];
       const start = Math.floor(START / len) * len;
       const m = recognizeSource(hlCandleClose(coin, interval, start).bytes);
-      assert.deepEqual(m, { template: HL_CANDLE_CLOSE, params: { coin, interval, candleStartMs: start }, closesAt: (start + len) / 1000, decimals: 4 });
+      assert.deepEqual(m, {
+        template: HL_CANDLE_CLOSE,
+        params: { template: HL_CANDLE_CLOSE, coin, interval, candleStartMs: start },
+        closesAt: (start + len) / 1000,
+        readyAt: (start + len) / 1000 + 60,
+        decimals: 4,
+      });
     }
   }
 });

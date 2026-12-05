@@ -20,8 +20,25 @@ creates markets from templates whose time window is inside the source document, 
 source ID, and it refuses to trade, resolve or redeem a market whose stored source does not re-derive
 byte for byte from a known template (`unpinned_market`).
 
-The one template today, `hl.candle.close@1`, settles on the close of one Hyperliquid perp candle
-(1h, 4h or 1d) named by its start time.
+Templates (`template` in `create_market`, default `hl.candle.close@1`; definitions in
+`../sdk/src/catalog/`):
+
+| Template | Settles on | Parameters | Trading stops |
+|---|---|---|---|
+| `hl.candle.close@1` | One Hyperliquid perp candle's close, USD, 4 decimals | `coin`, `interval` (1h, 4h, 1d), `closesAt` | At the candle's close |
+| `hl.funding@1` | One perp's settled funding rate for one UTC hour, a fraction per hour, 18 decimals | `coin`, `hour` | At the end of the hour |
+| `bls.value@1` | CPI-U index level (NSA) or the unemployment rate for one month, as first published, 6 decimals | `series` (cpi, unemployment), `month` | 10 min before the scheduled 08:30 ET release |
+| `bls.cpiYoy@1` | CPI-U 12-month change for one month, percent, 1 decimal | `month` | 10 min before the scheduled 08:30 ET release |
+| `fed.target@1` | Upper or lower bound of the fed funds target range the day after an FOMC meeting, percent, 5 decimals | `meeting`, `bound` | 10 min before the 14:00 ET statement |
+| `treasury.yield@1` | H.15 Treasury par yield for one tenor and day, percent, 5 decimals | `tenor`, `date` | 14:00 ET that day |
+| `rates.overnight@1` | SOFR or EFFR for one day, percent, 5 decimals | `rate`, `date` | 07:30 ET on the publication day |
+
+Nothing in a source says when its value becomes public, so the BLS and FOMC templates carry the
+official calendars (read 2026-12-05; CPI and jobs reports through November 2027, FOMC meetings
+through 2027) and refuse a month or meeting outside them. `resolvableFrom` is the publication time,
+and the fallback resolver waits 3 days past it for these templates (1 day for Hyperliquid). Except
+CPI YoY, each source is byte-identical to the Molpha Data catalog template it names
+(`fixtures/catalog_golden.json`).
 
 ## Tools
 
@@ -30,16 +47,16 @@ The one template today, `hl.candle.close@1`, settles on the close of one Hyperli
 | `list_market_templates` | no | Templates, limits, deployment, this server's signer, caps and dry-run lock |
 | `list_markets` | no | Bound markets with status, YES price, rule, close and resolvable-from times, `pinned` |
 | `describe_market` | no | One market: rule, source document, quorum to resolve, prices, resolution, a wallet's position |
-| `preview_market` | no | The same parameters as `create_market`, compiled and checked: the exact spec, the series' latest closed value (free gateway preview), existing markets on the same candle and rule, and the cost (simulated SOL, liquidity, round price at resolve time) |
+| `preview_market` | no | The same parameters as `create_market`, compiled and checked: the exact spec, the series' latest published value (free gateway preview), existing markets on the same data point and rule, and the cost (simulated SOL, liquidity, round price at resolve time) |
 | `quote_market_trade` | no | Expected output and fee for a buy or sell |
-| `create_market` | yes | Template parameters (`coin`, `interval`, `closesAt`, `op`, `threshold`) plus optional `liquidityUsdc`; one v1 transaction binds the source, creates the market and seeds liquidity. Refuses a duplicate (`duplicate_market`) unless `allowDuplicate` |
+| `create_market` | yes | Template parameters (`template` and its parameters, `op`, `threshold`) plus optional `liquidityUsdc`; one v1 transaction binds the source, creates the market and seeds liquidity. Refuses a duplicate (`duplicate_market`) unless `allowDuplicate` |
 | `trade_market` | yes | Buy or sell YES/NO with a slippage bound (`maxSlippageBps`, default 100) |
 | `resolve_market` | yes | Settle with a Molpha round: pass `attestation`, or let the server preview the source for free, pay one x402 round and send `resolve` |
 | `redeem_market` | yes | Claim the winning side after resolution, or burn YES+NO pairs before it |
 | `send_market_transaction` | yes | Send a transaction a write tool returned unsigned, after the wallet signed it |
 
 An agent creating a market for a person: `preview_market`, show the spec, value and cost, ask
-anything ambiguous (which candle, which time zone), then `create_market` once they confirm. The model
+anything ambiguous (which candle or month, which time zone, which unit), then `create_market` once they confirm. The model
 only fills template parameters; the source, the rule and the times are compiled by code.
 
 Every write tool takes `dryRun: true`: it builds and simulates, and signs, sends and pays nothing.

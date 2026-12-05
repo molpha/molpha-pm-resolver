@@ -3,7 +3,7 @@
  * reason it is unsupported. GET -> { enabled }: the form hides the box when no API key is set.
  */
 import Anthropic from "@anthropic-ai/sdk";
-import { MAX_QUESTION_CHARS, RateLimiter, handleCompose } from "@/lib/resolver/compose";
+import { MAX_CONTEXT_CHARS, MAX_QUESTION_CHARS, RateLimiter, handleCompose } from "@/lib/resolver/compose";
 
 export const runtime = "nodejs";
 
@@ -17,7 +17,7 @@ export function GET() {
 
 export async function POST(req: Request) {
   const raw = await req.text();
-  if (raw.length > 4 * MAX_QUESTION_CHARS) return Response.json({ error: "Request too large." }, { status: 413 });
+  if (raw.length > 4 * (2 * MAX_QUESTION_CHARS + MAX_CONTEXT_CHARS)) return Response.json({ error: "Request too large." }, { status: 413 });
   let body: unknown;
   try {
     body = JSON.parse(raw);

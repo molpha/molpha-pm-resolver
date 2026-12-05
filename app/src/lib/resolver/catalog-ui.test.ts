@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { TEMPLATES, checkOpenable, checkThreshold } from "./catalog/rules";
+import { exampleMarket, exampleQuestion, nextDataPoint, nextLabel, quickReplies } from "./catalog-ui";
+
+const now = Date.UTC(2026, 11, 5, 10, 30) / 1000; // Saturday 10:30 UTC
+
+test("every template's next data point can open now and is labelled", () => {
+  for (const t of TEMPLATES) {
+    const p = nextDataPoint(t.id, now);
+    assert.ok(p, t.id);
+    checkOpenable(p!, now);
+    assert.doesNotMatch(nextLabel(p), /Nothing/);
+    assert.ok(exampleQuestion(t.id, now), t.id);
+  }
+  assert.match(nextLabel(nextDataPoint("bls.cpiYoy@1", now)), /November 2026 CPI, out Dec 10/);
+  assert.match(nextLabel(nextDataPoint("fed.target@1", now)), /Dec 9 FOMC/);
+  // Friday's SOFR is out Monday: still open on Saturday.
+  assert.match(nextLabel(nextDataPoint("rates.overnight@1", now)), /Dec 4's rate, trading to Dec 7 12:30 UTC/);
+  assert.match(nextLabel(nextDataPoint("treasury.yield@1", now)), /Dec 7/);
+});
+
+test("every example's fields open now and its threshold fits the template", () => {
+  for (const t of TEMPLATES) {
+    const m = exampleMarket(t.id, now, { mids: { SOL: "63.27" } })!;
+    assert.equal(m.params.template, t.id);
+    checkOpenable(m.params, now);
+    checkThreshold(t.id, m.threshold);
+  }
+  // Without a live price the candle example leaves the threshold to the form.
+  assert.equal(exampleMarket("hl.candle.close@1", now)!.threshold, "");
+});
+
+test("examples use the live mid when there is one", () => {
+  assert.match(exampleQuestion("hl.candle.close@1", now, { mids: { SOL: "63.27" } })!, /above 63\.5 at 11:00 UTC/);
+  assert.match(exampleQuestion("hl.candle.close@1", now)!, /higher than now/);
+});
+
+test("quick replies come from the calendar and only for dated templates", () => {
+  assert.deepEqual(
+    quickReplies("bls.cpiYoy@1", now).map((r) => r.label),
+    ["November 2026 · out Dec 10", "December 2026 · out Jan 13", "January 2027 · out Feb 11"],
+  );
+  assert.equal(quickReplies("fed.target@1", now)[0]!.reply, "After the 2026-12-09 meeting");
+  assert.deepEqual(quickReplies("hl.candle.close@1", now), []);
+  assert.deepEqual(quickReplies(null, now), []);
+});
