@@ -3,7 +3,7 @@ name = "molpha_resolver"
 version = "0.1.0"
 description = "Resolves pm-AMM markets from Molpha attestations"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "lib"]

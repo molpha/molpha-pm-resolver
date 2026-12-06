@@ -18,8 +18,8 @@ export default function Home() {
         </h1>
 
         <p className="mt-[24px] text-[15px] md:text-[17px] leading-[1.6] text-text-dim max-w-[66ch]">
-          Each market binds one data point when it is created: a Hyperliquid candle close or hourly funding payment,
-          a CPI release, an FOMC decision, a Treasury yield or SOFR. Once the value is out, Molpha nodes fetch it and
+          Each market binds one data point when it is created: a Hyperliquid candle close, funding payment or open
+          interest, a stablecoin&apos;s supply, a CPI release, an FOMC decision, a Treasury yield or SOFR. Once the value is out, Molpha nodes fetch it and
           sign it. Anyone can submit that attestation, and the resolver
           program, which owns the pm-AMM market, checks the source, the signatures, the timestamp and the rule
           before it settles YES or NO.
@@ -46,7 +46,7 @@ export default function Home() {
           <Step
             tag="01 — Create"
             title="Bind the source"
-            body="One transaction stores the source and the rule in a binding and creates the pm-AMM market with the resolver's PDA as its authority. Nobody holds a key that can settle it."
+            body="One transaction stores the source and the rule in a binding and creates the pm-AMM market with the resolver's PDA as its authority. From then on its terms are fixed, and no key can settle it before its fallback time."
           />
           <Step
             tag="02 — Trade"
@@ -56,7 +56,7 @@ export default function Home() {
           <Step
             tag="03 — Settle"
             title="Any keeper, one check"
-            body="After the close, a keeper pays for one Molpha round and submits it. The program verifies the attestation on chain and resolves. A fallback resolver can act only if nobody does for a day."
+            body="After the close, a keeper pays for one Molpha round and submits it. The program verifies the attestation on chain and resolves. Only if nobody does for a day (three for macro and rates) can the market's fallback key settle it, either way. The creator picks that key; by default, their own wallet."
           />
         </div>
       </section>
