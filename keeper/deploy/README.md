@@ -89,7 +89,7 @@ Add these:
 | variable | `SEED_DRY_RUN` | no | `1` to simulate creates without sending them (recommended for the first deploy). Default `0`. |
 | variable | `SEED` | no | `0` to resolve only. Default `1`. |
 | variable | `SEED_RULES` | no | Rule IDs, or `default` for all five (`../README.md`). |
-| variable | `SEED_LIQUIDITY_MUSDC`, `SEED_MIN_SOL`, `SEED_MAX_PER_DAY` | no | Defaults `50`, `0.3`, `20`. |
+| variable | `SEED_LIQUIDITY_MUSDC`, `SEED_MIN_SOL`, `SEED_MAX_PER_DAY`, `SEED_POLL_SECS` | no | Defaults `50`, `0.3`, `20`, `60`. |
 | variable | `CONFIRM_SPEND`, `MAX_SPEND_USDC`, `MAX_ROUND_USDC`, `MAX_ROUNDS_PER_MARKET`, `POLL_SECS` | no | Defaults `1`, `30`, `0.2`, `2`, `30`. `MAX_SPEND_USDC` is a running total kept in `data/`, so raise it when it runs out. |
 | variable | `DEPLOY_SSH_USER`, `DEPLOY_PATH`, `GATEWAY_URL` | no | Defaults `deploy`, `/opt/pm-resolver-keeper`, `https://gateway.molpha.io`. |
 
@@ -115,7 +115,7 @@ Log in as the deploy user: `ssh -i ~/keys/pm-resolver-deploy_key deploy@<droplet
 
 ```bash
 cd /opt/pm-resolver-keeper
-curl -s localhost:8080/healthz                                  # ok, spend, each market's last outcome, seeding
+curl -s localhost:8080/healthz                                  # ok, failing markets, spend, outcomes, seeding
 docker compose --env-file .env -f compose.yml logs -f --tail 100
 docker compose --env-file .env -f compose.yml ps
 ```
@@ -133,5 +133,8 @@ docker compose --env-file .env -f compose.yml ps
 - **Spend cap:** when the total spend reaches `MAX_SPEND_USDC`, the keeper logs "MAX_SPEND_USDC
   reached" and stops paying. Raise the variable and redeploy. The total is kept in
   `data/keeper-state.json`, so do not delete that file.
+- **Unhealthy:** `/healthz` answers 503 when resolve passes stop completing, or when a market ends
+  in `error`, `round-failed` or `rejected` three passes in a row. `failing` names the markets; the
+  logs say why.
 - **Restarts:** Docker restarts the container if it exits, including the keeper's own exit when a
-  pass hangs longer than 120 s, and after a reboot.
+  resolve pass hangs longer than 120 s or a seed pass longer than 600 s, and after a reboot.

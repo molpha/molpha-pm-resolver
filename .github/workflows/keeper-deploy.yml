@@ -186,6 +186,7 @@ jobs:
           SEED_LIQUIDITY_MUSDC: ${{ vars.SEED_LIQUIDITY_MUSDC || '50' }}
           SEED_MIN_SOL: ${{ vars.SEED_MIN_SOL || '0.3' }}
           SEED_MAX_PER_DAY: ${{ vars.SEED_MAX_PER_DAY || '20' }}
+          SEED_POLL_SECS: ${{ vars.SEED_POLL_SECS || '60' }}
           SEED_DRY_RUN: ${{ vars.SEED_DRY_RUN || '0' }}
         run: |
           set -euo pipefail
@@ -199,7 +200,7 @@ jobs:
           : > bundle/.env
           for name in KEEPER_IMAGE SOLANA_RPC_URL GATEWAY_URL CONFIRM_SPEND MAX_ROUND_USDC MAX_ROUNDS_PER_MARKET \
                       MAX_SPEND_USDC POLL_SECS SEED FALLBACK_RESOLVER SEED_RULES SEED_LIQUIDITY_MUSDC \
-                      SEED_MIN_SOL SEED_MAX_PER_DAY SEED_DRY_RUN; do
+                      SEED_MIN_SOL SEED_MAX_PER_DAY SEED_POLL_SECS SEED_DRY_RUN; do
             value="${!name}"
             case "$value" in
               *"'"*|*$'\n'*) echo "::error::$name must not contain a single quote or a newline."; exit 1 ;;
