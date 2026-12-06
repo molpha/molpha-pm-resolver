@@ -47,6 +47,8 @@ export function loadConfig() {
     maxSpendUsdc: usdcAtomic(num("MAX_SPEND_USDC", 1, 0)),
     computeUnitLimit: Math.floor(num("CU_LIMIT", 250_000, 50_000, 1_400_000)),
     computeUnitPriceMicroLamports: Math.floor(num("CU_PRICE_MICROLAMPORTS", 1_000, 0)),
+    /** Every RPC request is aborted after this (a hung request must not hold a closing window). */
+    fetchTimeoutMs: Math.floor(num("FETCH_TIMEOUT_MS", 20_000, 1_000, 300_000)),
   };
 }
 

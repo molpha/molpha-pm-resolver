@@ -1,0 +1,12 @@
+**/node_modules
+**/.env
+**/.env.*
+**/*.json.tmp
+**/.keeper-state.json
+target
+app
+mcp
+programs
+tests
+fixtures
+.git

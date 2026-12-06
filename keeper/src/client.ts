@@ -23,7 +23,10 @@ export function createClient(cfg: Config): Client {
   if (!cfg.keypairPath) throw new Error("set KEYPAIR_PATH to the cranker/payer keypair file");
   const secret = Uint8Array.from(JSON.parse(readFileSync(cfg.keypairPath, "utf8")) as number[]);
   const keypair = web3.Keypair.fromSecretKey(secret);
-  const connection = new web3.Connection(cfg.rpcUrl, "confirmed");
+  const connection = new web3.Connection(cfg.rpcUrl, {
+    commitment: "confirmed",
+    fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(cfg.fetchTimeoutMs) }),
+  });
   const sdk = new MolphaSDK({
     connection,
     wallet: walletFromKeypairFile(cfg.keypairPath),
