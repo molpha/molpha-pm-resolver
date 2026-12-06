@@ -8,6 +8,7 @@
   "packageManager": "pnpm@12.8.1",
   "scripts": {
     "keeper": "tsx --conditions=source src/cli.ts",
+    "serve": "tsx --conditions=source src/serve.ts",
     "golden": "tsx --conditions=source src/golden.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=source --import tsx --test src/*.test.ts",

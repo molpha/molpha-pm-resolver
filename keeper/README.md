@@ -68,6 +68,62 @@ Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`
 (`.keeper-state.json`), `CU_LIMIT`, `CU_PRICE_MICROLAMPORTS`. Flags: `--once`, `--dry-run`,
 `--market=<pubkey>`.
 
+## Running it as a service (`pnpm serve`)
+
+`src/serve.ts` runs the same resolve pass in a loop for a server, plus two things a laptop run lacks:
+
+- **It survives hangs.** Every RPC and gateway request has a deadline (`FETCH_TIMEOUT_MS`, 20 s).
+  A pass still running after `TICK_TIMEOUT_SECS` (120 s) exits the process, for the supervisor to
+  restart it. A 2-minute closing window cannot be lost to one stuck request.
+- **It reports health.** `GET /healthz` on `PORT` (8080) answers 200 while passes complete without an
+  error, and 503 once none has for three poll intervals plus the pass deadline. The body shows the
+  cranker, the USDC spent, each unresolved market's last outcome and the seeding state.
+
+With `SEED=1`, it also keeps open markets listed (`src/seeder.ts`). Each rule names a series. For each
+one, the next data point gets a market unless one with that source and window already exists, from
+any creator. The chain is the state, so a restart creates nothing twice. The threshold is the
+series' latest value as the gateway previews it (the last closed candle, the current supply),
+rounded to the rule's step, so a market opens near even odds.
+
+| Rule (`SEED_RULES`) | Market | Cadence |
+| --- | --- | --- |
+| `sol-1h` | SOL 1h candle close | every 3 hours |
+| `btc-4h` | BTC 4h candle close | every 4 hours |
+| `eth-1d` | ETH daily candle close | daily |
+| `usdc-supply-solana` | USDC supply on Solana at 18:00 UTC | daily |
+| `btc-oi` | BTC open interest on Hyperliquid at 16:00 UTC | daily |
+
+All five come to about 13 markets a day. Each costs about 0.031 SOL (measured; the binding and
+pm-AMM's accounts keep their rent) and deposits `SEED_LIQUIDITY_MUSDC` (50) mUSDC. When the key runs
+short of mUSDC, the seeder asks pm-AMM's devnet faucet, at most once an hour. Settling costs one
+round each, about 0.1 devnet USDC. Seeding pauses below `SEED_MIN_SOL` (0.3) and stops after
+`SEED_MAX_PER_DAY` (20). `SEED_DRY_RUN=1` builds and simulates each create and sends nothing.
+
+`FALLBACK_RESOLVER` is required with `SEED=1`. Use a key that is not on the server: it may settle a
+seeded market either way, but only a day after nobody resolved it from data.
+
+### Deploy with Docker
+
+`deploy/` holds a Compose file and an env template. The image is built from the repository root,
+because the keeper links `../sdk`. On a small Linux VM with Docker (1 vCPU and 1 GB is plenty), run:
+
+```bash
+git clone https://github.com/molpha/molpha-pm-resolver && cd molpha-pm-resolver/keeper/deploy
+cp keeper.env.example keeper.env    # set FALLBACK_RESOLVER and caps; a provider RPC URL if you have one
+mkdir -p keys data && cp /path/to/operator.json keys/ && chmod 600 keys/operator.json
+sudo chown -R 1000:1000 keys data   # the container runs as `node`
+docker compose up -d --build
+curl -s localhost:8080/healthz
+```
+
+The operator key needs:
+- devnet SOL, for creates and resolve fees;
+- devnet USDC, for x402 rounds;
+- nothing else: mUSDC comes from the faucet.
+
+`keeper.env`, `keys/` and `data/` are git-ignored. `data/keeper-state.json` records paid rounds and
+spend across restarts, so keep it.
+
 ## Adversarial demo
 
 `pnpm adversarial --market=<pubkey>` shows the program, not the keeper, refusing genuine Molpha
