@@ -84,19 +84,21 @@ test("macro and rates drafts: checked against the calendars, threshold at the te
   assert.equal(draftFromModel({ ...fund, coin: "DOGE" }, NOW).kind, "unsupported");
 });
 
-test("the schema is one flat object (small grammar): every field required, a draft with nulls parses", async () => {
+test("the schema is one flat object (small grammar, no union types): every field required, a draft with empty fields parses", async () => {
   const { COMPOSE_SCHEMA, COMPOSE_SYSTEM } = await import("./compose");
   const { TEMPLATE_IDS, FOMC_MEETINGS } = await import("./catalog/rules");
   assert.equal("anyOf" in COMPOSE_SCHEMA, false);
   assert.deepEqual([...COMPOSE_SCHEMA.required].sort(), Object.keys(COMPOSE_SCHEMA.properties).sort());
   assert.deepEqual([...COMPOSE_SCHEMA.properties.template.enum].sort(), [...TEMPLATE_IDS, "none"].sort());
+  // The API refuses more than 16 union-typed (nullable / anyOf) fields: use none.
+  for (const [k, v] of Object.entries(COMPOSE_SCHEMA.properties)) assert.ok(!Array.isArray((v as { type?: unknown }).type) && !("anyOf" in v), `${k} is a union`);
   // The grammar grows with fields and branches: keep it flat and small.
   assert.ok(Object.keys(COMPOSE_SCHEMA.properties).length <= 24);
   assert.ok(JSON.stringify(COMPOSE_SCHEMA).length < 4000, `schema ${JSON.stringify(COMPOSE_SCHEMA).length} B`);
   for (const m of FOMC_MEETINGS) assert.ok(COMPOSE_SYSTEM.includes(m));
 
-  // What the model returns under this schema: every field present, unused ones null.
-  const nulls = Object.fromEntries(Object.keys(COMPOSE_SCHEMA.properties).map((k) => [k, null]));
+  // What the model returns under this schema: every field present, unused ones empty.
+  const nulls = Object.fromEntries(Object.keys(COMPOSE_SCHEMA.properties).map((k) => [k, ""]));
   const supply = { ...nulls, kind: "market", template: "token.supply@1", chain: "solana", token: "USDC", hour: "2026-12-06T00", op: "gt", threshold: "8200000000" };
   assert.deepEqual(draftFromModel(supply, NOW), {
     kind: "market",
@@ -111,6 +113,7 @@ test("the schema is one flat object (small grammar): every field required, a dra
   assert.deepEqual(draftFromModel({ ...nulls, kind: "unsupported", template: "none", reason: "Only SOL, BTC, ETH." }, NOW), { kind: "unsupported", reason: "Only SOL, BTC, ETH.", suggestion: null });
   // A parameter of another template left set is ignored, not passed on.
   assert.equal(draftFromModel({ ...supply, coin: "SOL", tenor: "10Y" }, NOW).kind, "market");
+  assert.equal(draftFromModel({ ...supply, op: "" }, NOW).kind, "unsupported");
   assert.equal(draftFromModel({ ...supply, op: null }, NOW).kind, "unsupported");
 });
 
