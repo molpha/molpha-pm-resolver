@@ -172,7 +172,7 @@ export async function buildCreateTransaction(
             creator,
             spec.marketId,
             spec.collateralMint,
-            BigInt(Math.round(liquidity * 1e6)),
+            liquidityAtomic(liquidity),
           ),
         ]
       : [];
@@ -197,7 +197,7 @@ export async function buildCreateLegacyTransactions(
             creator,
             spec.marketId,
             spec.collateralMint,
-            BigInt(Math.round(liquidity * 1e6)),
+            liquidityAtomic(liquidity),
           ),
         ]
       : [];
@@ -214,8 +214,9 @@ export async function simulateWire(rpcUrl: string, wire: Uint8Array) {
   const sim = await rpc
     .simulateTransaction(b64(wire) as never, { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true })
     .send();
+  const raw = sim.value.err ? JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : null;
   return {
-    err: sim.value.err ? JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : null,
+    err: raw === null ? null : explainFailure(raw, (sim.value.logs ?? []) as string[]),
     unitsConsumed: sim.value.unitsConsumed != null ? Number(sim.value.unitsConsumed) : null,
     logs: (sim.value.logs ?? []) as string[],
   };
@@ -225,4 +226,45 @@ export async function simulateWire(rpcUrl: string, wire: Uint8Array) {
 export async function sendWire(rpcUrl: string, wire: Uint8Array): Promise<string> {
   const rpc = createSolanaRpc(rpcUrl);
   return rpc.sendTransaction(b64(wire) as never, { encoding: "base64", preflightCommitment: "confirmed" }).send();
+}
+
+/** What the creator must hold for the initial liquidity, in atomic units (6 decimals). */
+export const liquidityAtomic = (liquidity: number) => BigInt(Math.round(liquidity * 1e6));
+
+/** The wallet's balance of `mint` in atomic units; 0 when it has no token account. */
+export async function collateralBalance(connection: web3.Connection, owner: web3.PublicKey, mint: web3.PublicKey): Promise<bigint> {
+  const [ata] = web3.PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), new web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").toBuffer(), mint.toBuffer()],
+    new web3.PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"),
+  );
+  const info = await connection.getTokenAccountBalance(ata, "confirmed").catch(() => null);
+  return info ? BigInt(info.value.amount) : BigInt(0);
+}
+
+const NO_COLLATERAL =
+  "This wallet holds no mUSDC for the initial liquidity. Get some from the Faucet in the top bar, or set liquidity to 0.";
+
+/**
+ * A failed simulation in words: the Anchor error its logs name (with the account), the token
+ * program's "insufficient funds", or else the raw error. Hints at the fix for what a creator can fix.
+ */
+export function explainFailure(err: string, logs: readonly string[]): string {
+  for (const line of logs) {
+    const m = /AnchorError (?:caused by account: (\w+)\. |thrown in \S+ )?.*?Error Code: (\w+)\. Error Number: \d+\. Error Message: (.+?)\.?$/.exec(line);
+    if (!m) continue;
+    const [, account, code, message] = m;
+    if (account === "user_collateral" && code === "AccountNotInitialized") return NO_COLLATERAL;
+    return `${code}${account ? ` on ${account}` : ""}: ${message}.`;
+  }
+  if (logs.some((l) => /Error: insufficient funds/.test(l)))
+    return "This wallet holds less mUSDC than the initial liquidity. Get more from the Faucet in the top bar, or lower the liquidity.";
+  return err;
+}
+
+/** Refuses before anything is signed when the wallet cannot fund the initial liquidity. */
+export function checkLiquidityFunds(liquidity: number, balance: bigint): string | null {
+  const need = liquidityAtomic(liquidity);
+  if (need <= BigInt(0) || balance >= need) return null;
+  if (balance === BigInt(0)) return NO_COLLATERAL;
+  return `The initial liquidity is ${liquidity} mUSDC but this wallet holds ${Number(balance) / 1e6}. Get more from the Faucet in the top bar, or lower the liquidity.`;
 }
