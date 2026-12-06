@@ -102,27 +102,20 @@ round each, about 0.1 devnet USDC. Seeding pauses below `SEED_MIN_SOL` (0.3) and
 `FALLBACK_RESOLVER` is required with `SEED=1`. Use a key that is not on the server: it may settle a
 seeded market either way, but only a day after nobody resolved it from data.
 
-### Deploy with Docker
+### Deploy
 
-`deploy/` holds a Compose file and an env template. The image is built from the repository root,
-because the keeper links `../sdk`. On a small Linux VM with Docker (1 vCPU and 1 GB is plenty), run:
+[`deploy/README.md`](deploy/README.md) covers the droplet setup, the GitHub Environment and
+operations. The `Keeper deploy` workflow tests the keeper, builds `keeper/Dockerfile` (from the
+repository root, because the keeper links `../sdk`) and deploys over SSH on every push to `main` that
+touches `keeper/` or `sdk/`.
+
+To run the image locally:
 
 ```bash
-git clone https://github.com/molpha/molpha-pm-resolver && cd molpha-pm-resolver/keeper/deploy
-cp keeper.env.example keeper.env    # set FALLBACK_RESOLVER and caps; a provider RPC URL if you have one
-mkdir -p keys data && cp /path/to/operator.json keys/ && chmod 600 keys/operator.json
-sudo chown -R 1000:1000 keys data   # the container runs as `node`
-docker compose up -d --build
-curl -s localhost:8080/healthz
+docker build -f keeper/Dockerfile -t pm-resolver-keeper .     # from the repository root
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/.keeper-data:/data" -v ~/keys/operator.json:/keys/operator.json:ro \
+  -e KEYPAIR_PATH=/keys/operator.json -e SEED=1 -e SEED_DRY_RUN=1 -e FALLBACK_RESOLVER=<pubkey> pm-resolver-keeper
 ```
-
-The operator key needs:
-- devnet SOL, for creates and resolve fees;
-- devnet USDC, for x402 rounds;
-- nothing else: mUSDC comes from the faucet.
-
-`keeper.env`, `keys/` and `data/` are git-ignored. `data/keeper-state.json` records paid rounds and
-spend across restarts, so keep it.
 
 ## Adversarial demo
 
