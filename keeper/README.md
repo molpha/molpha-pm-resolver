@@ -73,11 +73,12 @@ Other env: `SOLANA_RPC_URL` (devnet), `GATEWAY_URL` (`https://gateway.molpha.io`
 `src/serve.ts` runs the same resolve pass in a loop for a server, plus two things a laptop run lacks:
 
 - **It survives hangs.** Every RPC and gateway request has a deadline (`FETCH_TIMEOUT_MS`, 20 s).
-  A pass still running after `TICK_TIMEOUT_SECS` (120 s) exits the process, for the supervisor to
-  restart it. A 2-minute closing window cannot be lost to one stuck request.
-- **It reports health.** `GET /healthz` on `PORT` (8080) answers 200 while passes complete without an
-  error, and 503 once none has for three poll intervals plus the pass deadline. The body shows the
-  cranker, the USDC spent, each unresolved market's last outcome and the seeding state.
+  A resolve pass still running after `TICK_TIMEOUT_SECS` (120 s) exits the process, for the supervisor
+  to restart it. A 2-minute closing window cannot be lost to one stuck request.
+- **It reports health.** `GET /healthz` on `PORT` (8080) answers 503 when no resolve pass has
+  completed for three poll intervals plus the pass deadline, or when three passes in a row had a
+  market end in `error`, `round-failed` or `rejected` (listed under `failing`). Otherwise 200. The
+  body shows the cranker, the USDC spent, each unresolved market's last outcome and the seeding state.
 
 With `SEED=1`, it also keeps open markets listed (`src/seeder.ts`). Each rule names a series. For each
 one, the next data point gets a market unless one with that source and window already exists, from
@@ -98,6 +99,10 @@ pm-AMM's accounts keep their rent) and deposits `SEED_LIQUIDITY_MUSDC` (50) mUSD
 short of mUSDC, the seeder asks pm-AMM's devnet faucet, at most once an hour. Settling costs one
 round each, about 0.1 devnet USDC. Seeding pauses below `SEED_MIN_SOL` (0.3) and stops after
 `SEED_MAX_PER_DAY` (20). `SEED_DRY_RUN=1` builds and simulates each create and sends nothing.
+
+Seeding runs in its own loop, every `SEED_POLL_SECS` (60), so a slow create never delays a resolve.
+A seed pass still running after `SEED_TIMEOUT_SECS` (600) restarts the process once the current
+resolve pass ends. Seeding errors show in `/healthz` under `seeding` but do not turn it red.
 
 `FALLBACK_RESOLVER` is required with `SEED=1`. Use a key that is not on the server: it may settle a
 seeded market either way, but only a day after nobody resolved it from data.
