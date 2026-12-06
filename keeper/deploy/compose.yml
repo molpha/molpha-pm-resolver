@@ -1,0 +1,22 @@
+# The keeper service on the droplet. The deploy workflow uploads this file, deploy.sh and a
+# generated .env to DEPLOY_PATH; keys/ (the operator key) and data/ (keeper state) stay there.
+services:
+  keeper:
+    image: ${KEEPER_IMAGE:?set KEEPER_IMAGE}
+    env_file: .env
+    environment:
+      KEYPAIR_PATH: /keys/operator.json
+      KEEPER_STATE: /data/keeper-state.json
+      PORT: "8080"
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+      - ./keys:/keys:ro
+    # Health is for this host only: no port is open to the internet.
+    ports:
+      - "127.0.0.1:8080:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

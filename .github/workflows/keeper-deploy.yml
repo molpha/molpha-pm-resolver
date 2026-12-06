@@ -1,0 +1,255 @@
+name: Keeper deploy
+
+# Tests the keeper, builds its image (ghcr.io/molpha/pm-resolver-keeper:{main,sha-<short>}) and
+# deploys that commit to the droplet of the `devnet` GitHub Environment over SSH. Runs on every
+# push to main that touches the keeper or the SDK; run it by hand to redeploy or roll back (give a
+# commit SHA whose image is published, and skip the build).
+#
+# Settings live in the `devnet` environment: keeper/deploy/README.md lists them. The operator key
+# is not one of them: it stays on the droplet (keeper/deploy/README.md, "Operator key").
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - keeper/**
+      - sdk/**
+      - .dockerignore
+      - .github/workflows/keeper-deploy.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA to deploy (empty = the head of the branch this run uses)
+        type: string
+        required: false
+      build:
+        description: Test and build the image first (off for a rollback to a published image)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# A newer push waits for a running deploy instead of cancelling it halfway.
+concurrency:
+  group: keeper-deploy
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  IMAGE: ghcr.io/molpha/pm-resolver-keeper
+
+jobs:
+  test:
+    name: Keeper tests
+    if: github.event_name == 'push' || inputs.build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: keeper
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: keeper/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: |
+            keeper/pnpm-lock.yaml
+            sdk/pnpm-lock.yaml
+
+      - name: Install the SDK's dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: sdk
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm test
+
+  image:
+    name: Build image
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - id: tag
+        run: echo "tag=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ steps.tag.outputs.tag }}
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: keeper/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=keeper
+          cache-to: type=gha,mode=max,scope=keeper
+
+  deploy:
+    name: Deploy to devnet
+    needs: [test, image]
+    # Runs after a build, or alone for a rollback (build off: test and image are skipped).
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: devnet
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/pm-resolver-keeper' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve the image
+        id: image
+        run: |
+          set -euo pipefail
+          tag="sha-$(git rev-parse --short=7 HEAD)"
+          echo "ref=${IMAGE}:${tag}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Keeper deploy"
+            echo "- commit: \`$(git rev-parse HEAD)\`"
+            echo "- image: \`${IMAGE}:${tag}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the image exists
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: docker manifest inspect "$REF" > /dev/null || { echo "::error::$REF is not published (build it first)."; exit 1; }
+
+      - name: Assemble the bundle
+        env:
+          KEEPER_IMAGE: ${{ steps.image.outputs.ref }}
+          SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL || 'https://api.devnet.solana.com' }}
+          GATEWAY_URL: ${{ vars.GATEWAY_URL || 'https://gateway.molpha.io' }}
+          CONFIRM_SPEND: ${{ vars.CONFIRM_SPEND || '1' }}
+          MAX_ROUND_USDC: ${{ vars.MAX_ROUND_USDC || '0.2' }}
+          MAX_ROUNDS_PER_MARKET: ${{ vars.MAX_ROUNDS_PER_MARKET || '2' }}
+          MAX_SPEND_USDC: ${{ vars.MAX_SPEND_USDC || '30' }}
+          POLL_SECS: ${{ vars.POLL_SECS || '30' }}
+          SEED: ${{ vars.SEED || '1' }}
+          FALLBACK_RESOLVER: ${{ vars.FALLBACK_RESOLVER }}
+          SEED_RULES: ${{ vars.SEED_RULES || 'default' }}
+          SEED_LIQUIDITY_MUSDC: ${{ vars.SEED_LIQUIDITY_MUSDC || '50' }}
+          SEED_MIN_SOL: ${{ vars.SEED_MIN_SOL || '0.3' }}
+          SEED_MAX_PER_DAY: ${{ vars.SEED_MAX_PER_DAY || '20' }}
+          SEED_DRY_RUN: ${{ vars.SEED_DRY_RUN || '0' }}
+        run: |
+          set -euo pipefail
+          if [ "$SEED" = 1 ] && [ -z "$FALLBACK_RESOLVER" ]; then
+            echo "::error::Variable FALLBACK_RESOLVER is not set for 'devnet' (needed while SEED=1)."
+            exit 1
+          fi
+          mkdir -p bundle
+          cp keeper/deploy/compose.yml keeper/deploy/deploy.sh bundle/
+          umask 077
+          : > bundle/.env
+          for name in KEEPER_IMAGE SOLANA_RPC_URL GATEWAY_URL CONFIRM_SPEND MAX_ROUND_USDC MAX_ROUNDS_PER_MARKET \
+                      MAX_SPEND_USDC POLL_SECS SEED FALLBACK_RESOLVER SEED_RULES SEED_LIQUIDITY_MUSDC \
+                      SEED_MIN_SOL SEED_MAX_PER_DAY SEED_DRY_RUN; do
+            value="${!name}"
+            case "$value" in
+              *"'"*|*$'\n'*) echo "::error::$name must not contain a single quote or a newline."; exit 1 ;;
+            esac
+            printf "%s='%s'\n" "$name" "$value" >> bundle/.env
+          done
+          {
+            echo "- spend: CONFIRM_SPEND=$CONFIRM_SPEND, MAX_SPEND_USDC=$MAX_SPEND_USDC"
+            echo "- seeding: SEED=$SEED, rules $SEED_RULES, dry run $SEED_DRY_RUN"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_USER: ${{ vars.DEPLOY_SSH_USER || 'deploy' }}
+        run: |
+          set -euo pipefail
+          [ -n "$DEPLOY_HOST" ] || { echo "::error::Variable DEPLOY_HOST is not set for 'devnet'."; exit 1; }
+          [ -n "$DEPLOY_SSH_KEY" ] || { echo "::error::Secret DEPLOY_SSH_KEY is not set for 'devnet'."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$DEPLOY_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_SSH_KNOWN_HOSTS is not set; trusting the host key ssh-keyscan returns."
+            ssh-keyscan -H "$DEPLOY_HOST" > ~/.ssh/known_hosts
+          fi
+          cat > ~/.ssh/config <<EOF
+          Host deploy
+            HostName $DEPLOY_HOST
+            User $DEPLOY_SSH_USER
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Upload the bundle
+        run: |
+          set -euo pipefail
+          tar -C bundle -czf - . | ssh deploy "mkdir -p '$DEPLOY_PATH' && tar -C '$DEPLOY_PATH' -xzf - && chmod 600 '$DEPLOY_PATH/.env' && chmod 755 '$DEPLOY_PATH/deploy.sh'"
+
+      # The job's GITHUB_TOKEN goes over stdin and is used for this pull only.
+      - name: Pull and start
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$GHCR_TOKEN" | ssh deploy "cd '$DEPLOY_PATH' && ./deploy.sh '$GHCR_USER'"
