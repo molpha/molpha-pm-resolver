@@ -15,7 +15,10 @@ import {
   buildCreateTransaction,
   buildSpec,
   canOpen,
+  checkLiquidityFunds,
+  collateralBalance,
   defaultName,
+  explainFailure,
   nextCandleStart,
   randomMarketId,
   sendWire,
@@ -178,6 +181,13 @@ export function useCreateForm() {
   const [name, setName] = useState("");
   const [pricePct, setPricePct] = useState("50");
   const [liquidity, setLiquidity] = useState("100");
+  // The creator funds the initial liquidity: without enough mUSDC, pm-AMM refuses the deposit.
+  const collateral = useQuery({
+    queryKey: ["create-collateral", publicKey?.toBase58(), USDC_MINT.toBase58()],
+    queryFn: () => collateralBalance(connection, publicKey!, USDC_MINT),
+    enabled: !!publicKey,
+    refetchInterval: 15_000,
+  });
   const [busy, setBusy] = useState<null | "simulate" | "create">(null);
   const [simResult, setSimResult] = useState<{ err: string | null; units: number | null; size: number } | null>(null);
   const [agentSet, setAgentSet] = useState<ReadonlySet<AgentKey>>(new Set());
@@ -337,7 +347,9 @@ export function useCreateForm() {
         const conf = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
         if (conf.value.err) throw new Error(JSON.stringify(conf.value.err));
       } catch (e) {
-        const why = e instanceof Error ? e.message : JSON.stringify(e);
+        const raw = e instanceof Error ? e.message : JSON.stringify(e);
+        const logs = (e as { logs?: unknown }).logs;
+        const why = Array.isArray(logs) && logs.length > 0 ? explainFailure(raw, logs as string[]) : raw;
         // After the first one lands the binding exists: the creator can close it for its rent.
         throw new Error(
           i === 0
@@ -356,13 +368,22 @@ export function useCreateForm() {
     try {
       const marketId = randomMarketId();
       const spec = buildSpec(form, marketId, Math.floor(Date.now() / 1000));
-      const built = await buildCreateTransaction(connection, RPC_URL, publicKey, spec, form.liquidity);
-      if (mode === "simulate") {
-        const sim = await simulateWire(RPC_URL, built.wire);
-        setSimResult({ err: sim.err, units: sim.unitsConsumed, size: built.size });
-        if (sim.err) console.warn("simulation logs", sim.logs);
+      const short = checkLiquidityFunds(form.liquidity, await collateralBalance(connection, publicKey, form.collateralMint));
+      if (short) {
+        if (mode === "simulate") setSimResult({ err: short, units: null, size: 0 });
+        else toast.error("Not enough mUSDC", { description: short });
         return;
       }
+      const built = await buildCreateTransaction(connection, RPC_URL, publicKey, spec, form.liquidity);
+      // Simulate the whole market as one v1 transaction before any prompt, for every wallet: a legacy
+      // create that fails after its first transaction leaves a binding holding the creator's rent.
+      const sim = await simulateWire(RPC_URL, built.wire);
+      if (sim.err) console.warn("simulation logs", sim.logs);
+      if (mode === "simulate") {
+        setSimResult({ err: sim.err, units: sim.unitsConsumed, size: built.size });
+        return;
+      }
+      if (sim.err) throw new Error(sim.err);
       if (!signer.ok) {
         if (!legacy || !signAllTransactions) throw new Error(signer.reason);
         await createLegacy(spec);
@@ -426,6 +447,11 @@ export function useCreateForm() {
     setPricePct,
     liquidity,
     setLiquidity,
+    /** The wallet's mUSDC in atomic units (undefined until read), and why it cannot fund the liquidity. */
+    collateral: {
+      balance: collateral.data,
+      short: collateral.data === undefined ? null : checkLiquidityFunds(Number(liquidity) || 0, collateral.data),
+    },
     mids: mids.data,
     mid,
     funding: ctxs.data?.funding,

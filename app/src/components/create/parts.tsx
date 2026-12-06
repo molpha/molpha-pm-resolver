@@ -98,6 +98,7 @@ export function CreateActions({ f, primaryLabel = "Create market" }: { f: Create
     <div className="space-y-[8px]">
       {!w.canCreate && <p className="text-[12px] text-no font-mono leading-[1.5]">{w.reason}</p>}
       {noFallback && <p className="text-[12px] text-no font-mono leading-[1.5]">Enter a fallback resolver under Market settings.</p>}
+      {f.collateral.short && <p className="text-[12px] text-no font-mono leading-[1.5]">{f.collateral.short}</p>}
       {w.legacy && (
         <p className="text-[11px] text-muted font-mono leading-[1.5]">
           Your wallet does not sign v1 transactions, so the market is created in two or three transactions, signed in one prompt and sent in order.
@@ -107,7 +108,7 @@ export function CreateActions({ f, primaryLabel = "Create market" }: { f: Create
         <Button variant="secondary" disabled={!f.preview.ok || noFallback || f.busy !== null} onClick={() => void f.run("simulate")}>
           {f.busy === "simulate" ? "Simulating…" : "Simulate"}
         </Button>
-        <Button variant="primary" className="flex-1" disabled={!f.preview.ok || noFallback || !w.canCreate || f.busy !== null} onClick={() => void f.run("create")}>
+        <Button variant="primary" className="flex-1" disabled={!f.preview.ok || noFallback || !w.canCreate || !!f.collateral.short || f.busy !== null} onClick={() => void f.run("create")}>
           {f.busy === "create" ? "Creating…" : primaryLabel}
         </Button>
       </div>
@@ -134,6 +135,11 @@ export function MarketSettings({ f }: { f: CreateFormState }) {
           <input className={inputCls} value={f.liquidity} onChange={(e) => f.setLiquidity(e.target.value)} inputMode="decimal" aria-label="Liquidity" />
         </Field>
       </div>
+      {f.collateral.balance !== undefined && (
+        <p className={`text-[11px] font-mono leading-[1.5] ${f.collateral.short ? "text-no" : "text-muted"}`}>
+          {f.collateral.short ?? `You hold ${(Number(f.collateral.balance) / 1e6).toLocaleString()} mUSDC; the liquidity comes from it.`}
+        </p>
+      )}
       <Field label="MINIMUM SIGNATURES">
         <input className={inputCls} value={f.minSignatures} onChange={(e) => f.setMinSignatures(e.target.value)} inputMode="numeric" aria-label="Minimum signatures" />
         <p className="text-[10px] text-muted font-mono mt-[4px]">The resolver refuses an attestation signed by fewer Molpha nodes.</p>
