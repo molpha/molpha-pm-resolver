@@ -84,13 +84,34 @@ test("macro and rates drafts: checked against the calendars, threshold at the te
   assert.equal(draftFromModel({ ...fund, coin: "DOGE" }, NOW).kind, "unsupported");
 });
 
-test("the schema has one market shape per template, each requiring all its fields", async () => {
+test("the schema is one flat object (small grammar): every field required, a draft with nulls parses", async () => {
   const { COMPOSE_SCHEMA, COMPOSE_SYSTEM } = await import("./compose");
   const { TEMPLATE_IDS, FOMC_MEETINGS } = await import("./catalog/rules");
-  const markets = COMPOSE_SCHEMA.anyOf.filter((s) => (s.properties.kind as { const: string }).const === "market");
-  assert.deepEqual(markets.map((s) => (s.properties as { template: { const: string } }).template.const).sort(), [...TEMPLATE_IDS].sort());
-  for (const s of COMPOSE_SCHEMA.anyOf) assert.deepEqual([...s.required].sort(), Object.keys(s.properties).sort());
+  assert.equal("anyOf" in COMPOSE_SCHEMA, false);
+  assert.deepEqual([...COMPOSE_SCHEMA.required].sort(), Object.keys(COMPOSE_SCHEMA.properties).sort());
+  assert.deepEqual([...COMPOSE_SCHEMA.properties.template.enum].sort(), [...TEMPLATE_IDS, "none"].sort());
+  // The grammar grows with fields and branches: keep it flat and small.
+  assert.ok(Object.keys(COMPOSE_SCHEMA.properties).length <= 24);
+  assert.ok(JSON.stringify(COMPOSE_SCHEMA).length < 4000, `schema ${JSON.stringify(COMPOSE_SCHEMA).length} B`);
   for (const m of FOMC_MEETINGS) assert.ok(COMPOSE_SYSTEM.includes(m));
+
+  // What the model returns under this schema: every field present, unused ones null.
+  const nulls = Object.fromEntries(Object.keys(COMPOSE_SCHEMA.properties).map((k) => [k, null]));
+  const supply = { ...nulls, kind: "market", template: "token.supply@1", chain: "solana", token: "USDC", hour: "2026-12-06T00", op: "gt", threshold: "8200000000" };
+  assert.deepEqual(draftFromModel(supply, NOW), {
+    kind: "market",
+    draft: { params: { template: "token.supply@1", chain: "solana", token: "USDC", hour: "2026-12-06T00" }, op: "gt", threshold: "8200000000", note: null },
+  });
+  const candle = { ...nulls, kind: "market", template: "hl.candle.close@1", coin: "SOL", interval: "1h", closesAt: "2026-12-05T18:00:00Z", op: "gt", threshold: "63", note: "UTC." };
+  assert.deepEqual(draftFromModel(candle, NOW), {
+    kind: "market",
+    draft: { params: { template: "hl.candle.close@1", coin: "SOL", interval: "1h", candleStartMs: Date.UTC(2026, 11, 5, 17) }, op: "gt", threshold: "63", note: "UTC." },
+  });
+  assert.deepEqual(draftFromModel({ ...nulls, kind: "question", template: "none", ask: "Which coin?" }, NOW), { kind: "question", ask: "Which coin?", template: null });
+  assert.deepEqual(draftFromModel({ ...nulls, kind: "unsupported", template: "none", reason: "Only SOL, BTC, ETH." }, NOW), { kind: "unsupported", reason: "Only SOL, BTC, ETH.", suggestion: null });
+  // A parameter of another template left set is ignored, not passed on.
+  assert.equal(draftFromModel({ ...supply, coin: "SOL", tenor: "10Y" }, NOW).kind, "market");
+  assert.equal(draftFromModel({ ...supply, op: null }, NOW).kind, "unsupported");
 });
 
 test("no API key: 503; empty, oversized, rate-limited", async () => {
