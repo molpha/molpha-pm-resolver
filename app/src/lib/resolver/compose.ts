@@ -220,12 +220,18 @@ export function composeUserTurn(question: string, nowMs: number, context?: Compo
   return `Current time: ${new Date(nowMs).toISOString()}\n\n${prev}<question>\n${question}\n</question>`;
 }
 
-export async function composeMarket(client: ComposeClient, question: string, nowMs: number, context?: ComposeContext): Promise<ComposeResult> {
+export async function composeMarket(
+  client: ComposeClient,
+  question: string,
+  nowMs: number,
+  context?: ComposeContext,
+  maxTokens: number = COMPOSE_LIMIT_DEFAULTS.maxTokens,
+): Promise<ComposeResult> {
   const res = await client.beta.messages.create({
     model: COMPOSE_MODEL,
     // Haiku 5.5 thinks by default and thinking counts here; low effort keeps it short.
     // No `fallbacks`: Haiku 5.5 has no server-side fallback (a list 400s), so a refusal stays one.
-    max_tokens: 2048,
+    max_tokens: maxTokens,
     output_config: { effort: "low", format: { type: "json_schema", schema: COMPOSE_SCHEMA as unknown as Record<string, unknown> } },
     system: [{ type: "text", text: COMPOSE_SYSTEM, cache_control: { type: "ephemeral" } }],
     messages: [
@@ -235,6 +241,13 @@ export async function composeMarket(client: ComposeClient, question: string, now
       },
     ],
   });
+  // Token counts only, never the question: the logs show what a draft costs, to set COMPOSE_MAX_TOKENS.
+  const u = res.usage;
+  if (u) {
+    console.log(
+      `compose usage ${JSON.stringify({ stop: res.stop_reason, input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 })}`,
+    );
+  }
   if (res.stop_reason === "refusal") return { kind: "unsupported", reason: "This question can't be turned into a market.", suggestion: null };
   if (res.stop_reason === "max_tokens") return { kind: "unsupported", reason: "The draft was cut off; try a shorter question.", suggestion: null };
   const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
@@ -266,11 +279,76 @@ export class RateLimiter {
   }
 }
 
+/**
+ * Drafts per UTC day, in memory: a total and a share per key (IP). Like `RateLimiter` it is per
+ * serverless instance, so the deployment's real ceiling is the total times the instances running;
+ * the hard ceiling is the spend limit on the Anthropic key. The map holds at most `total` keys.
+ */
+export class DailyCap {
+  private day = "";
+  private used = 0;
+  private perKey = new Map<string, number>();
+  constructor(
+    private readonly total: number,
+    private readonly perKeyLimit: number,
+  ) {}
+  take(key: string, nowMs = Date.now()): "ok" | "key" | "total" {
+    const day = new Date(nowMs).toISOString().slice(0, 10);
+    if (day !== this.day) {
+      this.day = day;
+      this.used = 0;
+      this.perKey.clear();
+    }
+    if (this.used >= this.total) return "total";
+    const n = this.perKey.get(key) ?? 0;
+    if (n >= this.perKeyLimit) return "key";
+    this.used += 1;
+    this.perKey.set(key, n + 1);
+    return "ok";
+  }
+}
+
+export const COMPOSE_LIMIT_DEFAULTS = { dailyTotal: 500, dailyPerIp: 30, maxTokens: 2048 } as const;
+
+/**
+ * COMPOSE_DAILY_LIMIT (drafts a day per instance), COMPOSE_DAILY_LIMIT_PER_IP and COMPOSE_MAX_TOKENS
+ * (256-8192; Haiku's thinking counts toward it). A missing or malformed value takes the default.
+ */
+export function composeLimitsFromEnv(env: Record<string, string | undefined>) {
+  const int = (name: string, fallback: number, min: number, max: number) => {
+    const raw = env[name]?.trim();
+    const v = raw ? Number(raw) : NaN;
+    return Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+  };
+  const d = COMPOSE_LIMIT_DEFAULTS;
+  return {
+    dailyTotal: int("COMPOSE_DAILY_LIMIT", d.dailyTotal, 0, 1_000_000),
+    dailyPerIp: int("COMPOSE_DAILY_LIMIT_PER_IP", d.dailyPerIp, 0, 10_000),
+    maxTokens: int("COMPOSE_MAX_TOKENS", d.maxTokens, 256, 8192),
+  };
+}
+
+/**
+ * Drafting is for this app's own pages: a request must carry an Origin naming this host. Browsers
+ * always send one on a POST, so other sites' pages and plain scripts are refused. A script can forge
+ * the header; the rate limits and daily caps bound it.
+ */
+export function composeOriginAllowed(origin: string | null, host: string | null): boolean {
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 export interface ComposeDeps {
   /** null when ANTHROPIC_API_KEY is unset: the feature is off. */
   client: ComposeClient | null;
   limiter: RateLimiter;
+  daily: DailyCap;
   nowMs: number;
+  maxTokens?: number;
 }
 
 /** The route's logic without Next: status and JSON body. */
@@ -289,8 +367,11 @@ export async function handleCompose(body: unknown, ip: string, deps: ComposeDeps
     context = { question: ctx.question, reply: ctx.reply };
   }
   if (!deps.limiter.take(ip, deps.nowMs)) return { status: 429, body: { error: "Too many drafts; wait a minute." } };
+  const day = deps.daily.take(ip, deps.nowMs);
+  if (day === "key") return { status: 429, body: { error: "You have used today's drafts; fill the form by hand." } };
+  if (day === "total") return { status: 503, body: { error: "Drafting is paused for today; fill the form by hand." } };
   try {
-    return { status: 200, body: await composeMarket(deps.client, question, deps.nowMs, context) };
+    return { status: 200, body: await composeMarket(deps.client, question, deps.nowMs, context, deps.maxTokens) };
   } catch (e) {
     console.error("compose failed", e instanceof Error ? e.message : e);
     return { status: 502, body: { error: "The draft service failed; fill the form by hand." } };
