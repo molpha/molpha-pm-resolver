@@ -27,13 +27,30 @@ export const IS_MAINNET = CLUSTER === "mainnet-beta";
 /** The Molpha gateway whose free source preview gives the builder a live value (CORS-open). */
 export const GATEWAY_URL = (process.env.NEXT_PUBLIC_GATEWAY_URL || "https://gateway.molpha.io").replace(/\/+$/, "");
 
+const PUBLIC_RPC_URL = IS_MAINNET
+  ? "https://api.mainnet-beta.solana.com"
+  : CLUSTER === "devnet"
+    ? "https://api.devnet.solana.com"
+    : "http://localhost:8899";
+
+/**
+ * The browser's JSON-RPC endpoint: this app's `/api/rpc`, which forwards to SOLANA_RPC_URL (a
+ * server-only secret, e.g. Helius with its key). NEXT_PUBLIC_RPC_URL overrides it for a local
+ * validator; it is compiled into the bundle, so never put an API key in it. On the server (prerender)
+ * there is no origin, and nothing there calls the RPC, so the public URL stands in.
+ */
 export const RPC_URL =
   process.env.NEXT_PUBLIC_RPC_URL ||
-  (IS_MAINNET
-    ? "https://api.mainnet-beta.solana.com"
-    : CLUSTER === "devnet"
-      ? "https://api.devnet.solana.com"
-      : "http://localhost:8899");
+  (typeof window !== "undefined" ? `${window.location.origin}/api/rpc` : PUBLIC_RPC_URL);
+
+/**
+ * Subscriptions (transaction confirmation) need a websocket, which `/api/rpc` cannot carry: they go
+ * to the cluster's public endpoint, which needs no key. With NEXT_PUBLIC_RPC_URL set, web3.js derives
+ * the websocket from it (undefined here).
+ */
+export const WS_URL: string | undefined =
+  process.env.NEXT_PUBLIC_WS_URL ||
+  (process.env.NEXT_PUBLIC_RPC_URL ? undefined : CLUSTER === "localnet" ? "ws://localhost:8900" : PUBLIC_RPC_URL.replace(/^https/, "wss"));
 
 // solscan treats mainnet as the default (no cluster query string); devnet and
 // localnet require the explicit `?cluster=` param.
