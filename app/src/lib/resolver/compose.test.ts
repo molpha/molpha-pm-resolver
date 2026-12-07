@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { COMPOSE_MODEL, RateLimiter, draftFromModel, handleCompose, type ComposeClient } from "./compose";
+import {
+  COMPOSE_LIMIT_DEFAULTS,
+  COMPOSE_MODEL,
+  DailyCap,
+  RateLimiter,
+  composeLimitsFromEnv,
+  composeOriginAllowed,
+  draftFromModel,
+  handleCompose,
+  type ComposeClient,
+} from "./compose";
 
 const NOW = Date.UTC(2026, 11, 5, 15, 7); // 15:07 UTC
 
@@ -21,7 +31,7 @@ function stubClient(reply: object | string, stop: Anthropic.Beta.BetaStopReason 
   return { client, calls };
 }
 
-const deps = (client: ComposeClient | null) => ({ client, limiter: new RateLimiter(5, 0), nowMs: NOW });
+const deps = (client: ComposeClient | null) => ({ client, limiter: new RateLimiter(5, 0), daily: new DailyCap(100, 100), nowMs: NOW });
 const market = { kind: "market", template: "hl.candle.close@1", coin: "SOL", interval: "1h", closesAt: "2026-12-05T18:00:00Z", op: "gt", threshold: "63", note: "" };
 
 test("a market draft: parameters only, candle start from the close", async () => {
@@ -122,7 +132,7 @@ test("no API key: 503; empty, oversized, rate-limited", async () => {
   const { client } = stubClient(market);
   assert.equal((await handleCompose({ question: " " }, "ip", deps(client))).status, 400);
   assert.equal((await handleCompose({ question: "x".repeat(301) }, "ip", deps(client))).status, 413);
-  const d = { client, limiter: new RateLimiter(1, 0), nowMs: NOW };
+  const d = { client, limiter: new RateLimiter(1, 0), daily: new DailyCap(100, 100), nowMs: NOW };
   assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 200);
   assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 429);
   assert.equal((await handleCompose({ question: "a" }, "other-ip", d)).status, 200);
@@ -145,4 +155,64 @@ test("refusal, truncation and unreadable output become unsupported", async () =>
     const out = await handleCompose({ question: "q" }, "ip", deps(stubClient(reply, stop).client));
     assert.equal((out.body as { kind: string }).kind, "unsupported");
   }
+});
+
+test("daily caps: per IP, then in total; a new UTC day resets both", async () => {
+  const { client, calls } = stubClient(market);
+  const d = { client, limiter: new RateLimiter(100, 0), daily: new DailyCap(3, 2), nowMs: NOW };
+  const ask = (ip: string, nowMs = NOW) => handleCompose({ question: "a" }, ip, { ...d, nowMs });
+  assert.equal((await ask("a")).status, 200);
+  assert.equal((await ask("a")).status, 200);
+  const perIp = await ask("a");
+  assert.equal(perIp.status, 429);
+  assert.match((perIp.body as { error: string }).error, /today's drafts/);
+  assert.equal((await ask("b")).status, 200);
+  const total = await ask("c");
+  assert.equal(total.status, 503);
+  assert.match((total.body as { error: string }).error, /paused for today/);
+  assert.equal(calls.length, 3); // refused drafts never reach the model
+  const tomorrow = Date.UTC(2026, 11, 6, 0, 0, 1);
+  assert.equal((await ask("a", tomorrow)).status, 200);
+  assert.equal((await ask("c", tomorrow)).status, 200);
+});
+
+test("a rate-limited or invalid request does not use the daily allowance", async () => {
+  const { client } = stubClient(market);
+  const daily = new DailyCap(2, 2);
+  const d = { client, limiter: new RateLimiter(1, 0), daily, nowMs: NOW };
+  assert.equal((await handleCompose({ question: " " }, "ip", d)).status, 400);
+  assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 200);
+  assert.equal((await handleCompose({ question: "a" }, "ip", d)).status, 429); // the burst limit, not the day
+  assert.equal(daily.take("other", NOW), "ok");
+  assert.equal(daily.take("third", NOW), "total");
+});
+
+test("max_tokens comes from the limits", async () => {
+  const { client, calls } = stubClient(market);
+  await handleCompose({ question: "a" }, "ip", { ...deps(client), maxTokens: 700 });
+  assert.equal(calls[0]!.max_tokens, 700);
+  await handleCompose({ question: "a" }, "ip", deps(client));
+  assert.equal(calls[1]!.max_tokens, COMPOSE_LIMIT_DEFAULTS.maxTokens);
+});
+
+test("limits from env: integers in range, else the default", () => {
+  assert.deepEqual(composeLimitsFromEnv({}), { ...COMPOSE_LIMIT_DEFAULTS });
+  assert.deepEqual(composeLimitsFromEnv({ COMPOSE_DAILY_LIMIT: " 50 ", COMPOSE_DAILY_LIMIT_PER_IP: "0", COMPOSE_MAX_TOKENS: "1024" }), {
+    dailyTotal: 50,
+    dailyPerIp: 0,
+    maxTokens: 1024,
+  });
+  const bad = composeLimitsFromEnv({ COMPOSE_DAILY_LIMIT: "-1", COMPOSE_DAILY_LIMIT_PER_IP: "1.5", COMPOSE_MAX_TOKENS: "100" });
+  assert.deepEqual(bad, { ...COMPOSE_LIMIT_DEFAULTS });
+  assert.equal(composeLimitsFromEnv({ COMPOSE_MAX_TOKENS: "lots" }).maxTokens, COMPOSE_LIMIT_DEFAULTS.maxTokens);
+});
+
+test("only this site's pages may draft: Origin required and naming the host", () => {
+  assert.equal(composeOriginAllowed("https://app.example.com", "app.example.com"), true);
+  assert.equal(composeOriginAllowed("http://localhost:3313", "localhost:3313"), true);
+  assert.equal(composeOriginAllowed(null, "app.example.com"), false); // curl, server code
+  assert.equal(composeOriginAllowed("https://evil.example", "app.example.com"), false);
+  assert.equal(composeOriginAllowed("https://app.example.com.evil.example", "app.example.com"), false);
+  assert.equal(composeOriginAllowed("null", "app.example.com"), false); // sandboxed iframe, file://
+  assert.equal(composeOriginAllowed("https://app.example.com", null), false);
 });
