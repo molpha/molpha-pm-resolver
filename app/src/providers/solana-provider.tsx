@@ -3,7 +3,7 @@
 import { ReactNode, useEffect, useMemo } from "react";
 import { ConnectionProvider, WalletProvider, useWallet } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
-import { RPC_URL } from "@/lib/constants";
+import { RPC_URL, WS_URL } from "@/lib/constants";
 import { tryCreateDevWallet, DEV_WALLET_NAME } from "@/providers/local-wallet-adapter";
 
 import "@solana/wallet-adapter-react-ui/styles.css";
@@ -30,7 +30,7 @@ export function SolanaProvider({ children }: { children: ReactNode }) {
   const devMode = wallets.length > 0;
 
   return (
-    <ConnectionProvider endpoint={RPC_URL}>
+    <ConnectionProvider endpoint={RPC_URL} config={{ commitment: "confirmed", wsEndpoint: WS_URL }}>
       <WalletProvider wallets={wallets} autoConnect>
         <WalletModalProvider>
           {devMode && <DevWalletAutoConnect />}

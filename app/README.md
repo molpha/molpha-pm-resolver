@@ -32,10 +32,17 @@ pnpm build
 
 | Env | Default |
 |---|---|
-| `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` |
+| `SOLANA_RPC_URL` | `https://api.devnet.solana.com`. Server-only secret: the RPC that `/api/rpc` forwards to, e.g. a Helius URL with `?api-key=`. Set it in Vercel as a Sensitive variable, never as `NEXT_PUBLIC_…`. |
+| `NEXT_PUBLIC_RPC_URL` | unset: the browser calls this app's `/api/rpc`. Set it only for a local validator; it is compiled into the bundle. |
+| `NEXT_PUBLIC_WS_URL` | the cluster's public websocket (`wss://api.devnet.solana.com`), used for transaction confirmations. |
 | `NEXT_PUBLIC_RESOLVER_PROGRAM_ID` | from `src/lib/resolver/idl/molpha_resolver.json` |
 | `NEXT_PUBLIC_USDC_MINT` | pm-AMM devnet mUSDC |
 | `NEXT_PUBLIC_FAUCET_URL` | `https://pm-amm-devnet.vercel.app/api/faucet` |
 | `NEXT_PUBLIC_DEV_WALLET_SECRET` | unset. For local testing only: a throwaway keypair's JSON array, which auto-connects and signs, v1 included. It is shipped to the browser, so never use a real key. |
+
+The browser never sees the RPC key. `/api/rpc` forwards standard Solana JSON-RPC methods (reads,
+`simulateTransaction`, `sendTransaction`; the list is in `src/lib/rpc-proxy.ts`) to `SOLANA_RPC_URL`.
+It refuses other sites' pages and rate-limits each IP. Websocket subscriptions go to the public
+endpoint, which needs no key.
 
 Markets are settled by the keeper (`../keeper`), not by the app.

@@ -11,7 +11,7 @@
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
     "type-check": "tsc --noEmit",
-    "test": "node --import tsx --test src/lib/resolver/*.test.ts"
+    "test": "node --import tsx --test src/lib/resolver/*.test.ts src/lib/*.test.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "1.2.1",
