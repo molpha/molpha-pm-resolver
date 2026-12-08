@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { StatusBar } from "@/components/layout/status-bar";
-import { MarketTable, type FeedItem } from "@/components/market-table";
+import { GRID_COLS, MarketTable, type FeedItem } from "@/components/market-table";
 import { MarketDetailPanel } from "@/components/market-detail-panel";
 import { useMarkets, type MarketData } from "@/hooks/use-markets";
 import { useUserPositions } from "@/hooks/use-user-positions";
@@ -76,14 +76,14 @@ export default function Markets() {
       <div className="grid min-h-[calc(100vh-38px)] grid-cols-1 xl:grid-cols-[1fr_300px]">
         <main className="flex flex-col min-w-0">
           {/* Toolbar */}
-          <div className="flex items-center justify-between px-[24px] py-[12px] border-b border-line font-mono text-[11px] tracking-[0.05em] gap-[12px] flex-wrap">
-            <div className="flex gap-[4px]">
+          <div className="flex items-center justify-between px-[16px] md:px-[24px] py-[12px] border-b border-line font-mono text-[11px] tracking-[0.05em] gap-[12px] flex-wrap">
+            <div className="flex gap-[4px] max-w-full overflow-x-auto">
               {filters.map((f) => (
                 <button
                   key={f.key}
                   onClick={() => setFilter(f.key)}
                   className={[
-                    "px-[10px] py-[4px] rounded-sm border cursor-pointer",
+                    "px-[10px] py-[4px] rounded-sm border cursor-pointer whitespace-nowrap",
                     "transition-all duration-[120ms] uppercase",
                     filter === f.key
                       ? "text-text-hi border-line-2 bg-surface"
@@ -128,12 +128,12 @@ export default function Markets() {
               {Array.from({ length: 5 }).map((_, i) => (
                 <div
                   key={i}
-                  className="grid gap-[12px] px-[24px] py-[12px] border-b border-line grid-cols-[1fr_60px_160px_80px_72px_60px]"
+                  className={`grid gap-[8px] md:gap-[12px] px-[16px] md:px-[24px] py-[12px] border-b border-line ${GRID_COLS}`}
                 >
                   {Array.from({ length: 6 }).map((_, j) => (
                     <div
                       key={j}
-                      className="h-[14px] animate-pulse rounded-sm bg-surface border border-line"
+                      className={`h-[14px] animate-pulse rounded-sm bg-surface border border-line ${j === 1 || j === 3 ? "hidden md:block" : ""}`}
                     />
                   ))}
                 </div>

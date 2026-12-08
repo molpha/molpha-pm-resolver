@@ -24,7 +24,10 @@ export function Wordmark({ size = 16, tone = "light" }: { size?: number; tone?: 
           <path key={i} d={d} />
         ))}
       </svg>
-      <span style={{ color: dim, fontFamily: "var(--font-mono)", fontSize: size * 0.72, letterSpacing: "0.02em" }}>resolver</span>
+      {/* Dropped on phones, where the headers have no room for it. */}
+      <span className="hidden sm:inline" style={{ color: dim, fontFamily: "var(--font-mono)", fontSize: size * 0.72, letterSpacing: "0.02em" }}>
+        resolver
+      </span>
     </span>
   );
 }
