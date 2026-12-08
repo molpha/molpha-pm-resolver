@@ -9,6 +9,7 @@ import { useMarkets } from "@/hooks/use-markets";
 import { poolValue } from "@pm-amm/sdk/math";
 import { findToken } from "@/lib/tokens";
 import { CLUSTER, IS_MAINNET, PM_AMM_FAUCET_URL } from "@/lib/constants";
+import { MOLPHA_LINKS } from "@/lib/links";
 import { toast } from "sonner";
 
 const WalletMultiButton = dynamic(
@@ -88,6 +89,9 @@ export function StatusBar() {
           <Link href="/create" className="hover:text-text-hi transition-all duration-[120ms]">
             Create
           </Link>
+          <a href={MOLPHA_LINKS.docs} target="_blank" rel="noopener noreferrer" className="hover:text-text-hi transition-all duration-[120ms]">
+            Docs ↗
+          </a>
         </nav>
       </div>
 
