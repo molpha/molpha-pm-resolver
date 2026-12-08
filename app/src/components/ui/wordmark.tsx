@@ -1,16 +1,30 @@
-/** Text wordmark for this fork (the upstream pm/amm lockup belongs to pm-AMM). */
+/**
+ * The Molpha logo (icon and wordmark, from molpha.io) followed by "resolver". The wordmark is inline
+ * so it takes the text color; the icon keeps its own green gradient.
+ */
+const WORDMARK_PATHS = [
+  "M62.2105 14.263C60.1443 14.263 58.7123 13.0696 58.7123 11.25V11.0935C58.7123 8.90217 60.6762 7.80652 64.7473 7.80652H65.6679V7.23913C65.6679 6.14348 64.8905 5.4587 63.4789 5.4587H63.3562C62.2924 5.4587 61.0854 5.83043 60.1239 6.51522L59.2237 5.04783C60.5126 4.22609 61.965 3.71739 63.4994 3.71739H63.6426C66.1384 3.71739 67.6318 5.04783 67.6318 7.2V12.2087C67.6318 12.8348 67.8159 13.5391 68 14.087H66.0156C65.8929 13.7935 65.7906 13.3043 65.7292 12.8739C64.7473 13.7739 63.5198 14.263 62.2105 14.263ZM62.5379 12.5609C63.7858 12.5609 64.9109 12.013 65.6679 11.1522V9.27391H65.0132C61.9855 9.27391 60.6967 9.80217 60.6967 11.0152V11.113C60.6967 11.9935 61.4332 12.5609 62.5379 12.5609Z",
+  "M47.1618 14.087V0H49.1871V5.24348C50.0872 4.30435 51.3761 3.73696 52.8285 3.73696C55.1402 3.73696 56.4495 5.12609 56.4495 7.57174V14.087H54.4242V7.94348C54.4242 6.31957 53.6468 5.51739 52.133 5.51739C50.3532 5.51739 49.1871 6.65217 49.1871 8.39348V14.087H47.1618Z",
+  "M34.4758 18V3.91304H36.0715C36.1942 4.22609 36.317 4.75435 36.3579 5.18478C37.1966 4.30435 38.4036 3.75652 39.8152 3.75652H39.9993C42.7815 3.75652 44.725 5.81087 44.725 8.72609V9.27391C44.725 12.1891 42.7815 14.2435 39.9993 14.2435H39.8152C38.465 14.2435 37.3194 13.7543 36.5011 12.9326V18H34.4758ZM39.4674 12.5413H39.6311C41.4109 12.5413 42.6179 11.2109 42.6179 9.23478V8.74565C42.6179 6.76957 41.4109 5.4587 39.6311 5.4587H39.4674C37.6672 5.4587 36.5011 6.78913 36.5011 8.74565V9.23478C36.5011 11.2109 37.6876 12.5413 39.4674 12.5413Z",
+  "M29.2815 14.087V0H31.3068V14.087H29.2815Z",
+  "M21.5713 14.2435C18.5845 14.2435 16.4978 12.1891 16.4978 9.27391V8.72609C16.4978 5.81087 18.5845 3.75652 21.5713 3.75652H21.7759C24.7627 3.75652 26.8493 5.81087 26.8493 8.72609V9.27391C26.8493 12.1891 24.7627 14.2435 21.7759 14.2435H21.5713ZM21.5917 12.5413H21.7554C23.5557 12.5413 24.7422 11.1913 24.7422 9.23478V8.74565C24.7422 6.76957 23.5352 5.4587 21.7554 5.4587H21.5917C19.8119 5.4587 18.605 6.76957 18.605 8.74565V9.23478C18.605 11.1913 19.7915 12.5413 21.5917 12.5413Z",
+  "M0 14.087V0.391306H3.15045L6.8328 9.5087H6.93508L10.6174 0.391306H13.7883V14.087H11.6608V2.91522H11.538L7.7943 12.1696H5.99404L2.25032 2.91522H2.12758V14.087H0Z",
+];
+
 export function Wordmark({ size = 16, tone = "light" }: { size?: number; tone?: "light" | "dark" }) {
   const color = tone === "light" ? "var(--text-hi)" : "var(--bg)";
-  const dim = tone === "light" ? "var(--muted)" : "oklch(0.45 0.01 70)";
+  const dim = tone === "light" ? "var(--muted)" : "var(--line-2)";
+  // `size` is the wordmark's height in px; the icon (32x40) is 1.4 times as tall, as on molpha.io's app header.
+  const h = size;
   return (
-    <span
-      className="inline-flex items-baseline gap-[0.35em]"
-      style={{ color, fontFamily: "var(--font-sans)", fontSize: size, fontWeight: 500, letterSpacing: "-0.02em", lineHeight: 1 }}
-    >
-      molpha
-      <span style={{ color: dim, fontFamily: "var(--font-mono)", fontSize: size * 0.72, letterSpacing: "0.02em" }}>
-        resolver
-      </span>
+    <span className="inline-flex items-center gap-[0.5em]" style={{ color, lineHeight: 1, fontSize: size }}>
+      <img src="/brand/molpha-icon.svg" alt="" width={Math.round(h * 1.12)} height={Math.round(h * 1.4)} className="shrink-0" />
+      <svg viewBox="0 0 68 18" width={Math.round((h * 68) / 18)} height={h} fill="currentColor" role="img" aria-label="Molpha">
+        {WORDMARK_PATHS.map((d, i) => (
+          <path key={i} d={d} />
+        ))}
+      </svg>
+      <span style={{ color: dim, fontFamily: "var(--font-mono)", fontSize: size * 0.72, letterSpacing: "0.02em" }}>resolver</span>
     </span>
   );
 }

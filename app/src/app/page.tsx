@@ -1,10 +1,15 @@
 import Link from "next/link";
 import { LandingNav } from "@/components/layout/landing-nav";
+import { Wordmark } from "@/components/ui/wordmark";
+import { MOLPHA_LINKS } from "@/lib/links";
 
 /** Landing: what the resolver does. Static, no wallet or chain reads. */
 export default function Home() {
   return (
-    <div className="min-h-screen flex flex-col bg-bg">
+    <div
+      className="min-h-screen flex flex-col bg-bg"
+      style={{ backgroundImage: "radial-gradient(ellipse 90% 60% at 70% -10%, var(--glow), transparent 70%)" }}
+    >
       <LandingNav />
 
       <section className="px-[16px] md:px-[48px] pt-[64px] md:pt-[104px] pb-[56px] max-w-[1100px] mx-auto w-full">
@@ -28,7 +33,7 @@ export default function Home() {
         <div className="mt-[36px] flex flex-wrap items-center gap-[12px]">
           <Link
             href="/markets"
-            className="px-[18px] py-[11px] bg-text-hi text-bg rounded-md font-mono text-[13px] tracking-[0.03em] font-medium hover:opacity-90 transition-all duration-[120ms]"
+            className="px-[18px] py-[11px] bg-accent text-bg rounded-md font-mono text-[13px] tracking-[0.03em] font-medium hover:opacity-90 transition-all duration-[120ms]"
           >
             Open markets →
           </Link>
@@ -61,11 +66,27 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="mt-auto border-t border-line px-[16px] md:px-[48px] py-[24px]">
-        <div className="max-w-[1100px] mx-auto w-full flex flex-wrap items-center justify-between gap-[12px] font-mono text-[11px] text-muted tracking-[0.03em]">
-          <span>Molpha resolver for pm-AMM · devnet</span>
+      <footer className="mt-auto border-t border-line px-[16px] md:px-[48px] py-[28px]">
+        <div className="max-w-[1100px] mx-auto w-full flex flex-wrap items-center justify-between gap-[16px] font-mono text-[11px] text-muted tracking-[0.03em]">
+          <a href={MOLPHA_LINKS.site} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-[12px] hover:opacity-90">
+            <Wordmark size={14} tone="light" />
+          </a>
+          <nav className="flex flex-wrap items-center gap-[18px]">
+            {(
+              [
+                ["molpha.io", MOLPHA_LINKS.site],
+                ["Docs", MOLPHA_LINKS.docs],
+                ["GitHub", MOLPHA_LINKS.repo],
+                ["X", MOLPHA_LINKS.x],
+              ] as const
+            ).map(([label, href]) => (
+              <a key={label} href={href} target="_blank" rel="noopener noreferrer" className="hover:text-text-hi transition-all duration-[120ms]">
+                {label} ↗
+              </a>
+            ))}
+          </nav>
           <span>
-            Trading UI forked from{" "}
+            Devnet · trading UI forked from{" "}
             <a
               href="https://github.com/sparkfun-labs/pm-amm"
               target="_blank"
