@@ -71,25 +71,25 @@ export function StatusBar() {
   return (
     <div
       className={[
-        "grid grid-cols-[auto_1fr_auto] gap-[32px] items-center",
-        "px-[24px] py-[10px]",
+        "grid grid-cols-[auto_1fr_auto] gap-[12px] md:gap-[32px] items-center",
+        "px-[16px] md:px-[24px] py-[10px]",
         "border-b border-line bg-bg",
         "font-mono text-[11px] text-muted tracking-[0.03em]",
         "sticky top-0 z-10",
       ].join(" ")}
     >
-      <div className="flex items-center gap-[20px]">
+      <div className="flex items-center gap-[14px] md:gap-[20px]">
         <Link href="/" className="shrink-0">
           <Wordmark size={16} tone="light" />
         </Link>
-        <nav className="hidden md:flex items-center gap-[16px]">
+        <nav className="flex items-center gap-[12px] md:gap-[16px]">
           <Link href="/markets" className="hover:text-text-hi transition-all duration-[120ms]">
             Markets
           </Link>
           <Link href="/create" className="hover:text-text-hi transition-all duration-[120ms]">
             Create
           </Link>
-          <a href={MOLPHA_LINKS.docs} target="_blank" rel="noopener noreferrer" className="hover:text-text-hi transition-all duration-[120ms]">
+          <a href={MOLPHA_LINKS.docs} target="_blank" rel="noopener noreferrer" className="hidden md:inline hover:text-text-hi transition-all duration-[120ms]">
             Docs ↗
           </a>
         </nav>
@@ -105,7 +105,7 @@ export function StatusBar() {
         <Stat label="" value={`${activeCount} active`} />
       </div>
 
-      <div className="flex items-center gap-[16px]">
+      <div className="col-start-3 justify-self-end flex items-center gap-[16px]">
         {publicKey && (
           <>
             {!IS_MAINNET && (

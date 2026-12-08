@@ -9,14 +9,14 @@ export function MetaRow({ label, value, last = false, className = "" }: MetaRowP
   return (
     <div
       className={[
-        "flex justify-between items-baseline",
+        "flex justify-between items-baseline gap-[12px]",
         "py-[7px] text-[12px]",
         last ? "" : "border-b border-line",
         className,
       ].join(" ")}
     >
-      <span className="text-text-dim">{label}</span>
-      <span className="font-mono tnum text-text">{value}</span>
+      <span className="text-text-dim shrink-0">{label}</span>
+      <span className="font-mono tnum text-text text-right min-w-0">{value}</span>
     </div>
   );
 }

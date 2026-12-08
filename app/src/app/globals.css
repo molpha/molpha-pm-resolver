@@ -137,6 +137,7 @@ body {
   letter-spacing: 0.03em !important;
   transition: all 120ms ease !important;
   line-height: 1 !important;
+  white-space: nowrap !important;
 }
 .wallet-adapter-button:not([disabled]):hover {
   background: var(--surface) !important;
